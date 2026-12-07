@@ -60,8 +60,6 @@ img { display: block; }
 .btn-small { padding: 8px 16px; font-size: 14px; }
 .btn-ghost { background: transparent; border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: none; }
 .btn-ghost:hover { border-color: rgba(255, 255, 255, 0.4); box-shadow: none; }
-.btn-disabled { background: rgba(255, 255, 255, 0.08); color: var(--muted); box-shadow: none; cursor: default; }
-.btn-disabled:hover { transform: none; box-shadow: none; }
 
 /* Hero */
 .hero { padding: 88px 0 72px; overflow: hidden; }
