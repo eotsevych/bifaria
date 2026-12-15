@@ -3,28 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bifaria: private dictation and translation</title>
-<meta name="description" content="Speak and Bifaria writes it, or translates it. Dictation and translation that run on your iPhone and your computer. Speech is turned into text on your device.">
-<meta name="theme-color" content="#06060f">
+<title>Bifaria: talk in your language, send it in theirs</title>
+<meta name="description" content="A translate key for work. Press it, talk in your language, and the translation appears in your email, chat or AI prompt. Dictation and Audio Lab too. Mac, Windows, Linux and iPhone.">
+<meta name="theme-color" content="#ffffff">
 <meta name="apple-itunes-app" content="app-id=6826923565">
-<meta property="og:title" content="Bifaria: speak, and it's written. Or translated.">
-<meta property="og:description" content="Private dictation and translation on your iPhone, Mac, Windows and Linux. Speech is turned into text on your device.">
+<meta property="og:title" content="Bifaria: talk in your language, send it in theirs">
+<meta property="og:description" content="A translate key for work. Press it, talk, and the translation appears in your email, chat or AI prompt. Speech is turned into text on your device.">
 <meta property="og:image" content="https://bifaria.com/assets/og.png">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.ico">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preload" href="assets/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="nav">
   <div class="wrap nav-row">
-    <a class="brand" href="./"><img src="assets/icon.png" alt="" width="28" height="28">Bifaria</a>
-    <nav class="nav-links" aria-label="Sections">
-      <a href="#two-ways">How it works</a>
-      <a href="#features">Features</a>
+    <a class="brand" href="./"><img src="assets/icon.png" alt="" width="30" height="30">Bifaria</a>
+    <nav aria-label="Sections">
+      <a href="#uses">Translate</a>
+      <a href="#dictate">Dictate</a>
+      <a href="#audio-lab">Audio Lab</a>
       <a href="#privacy">Privacy</a>
-      <a href="#get">Get it</a>
       <a href="#faq">FAQ</a>
     </nav>
     <a class="btn btn-small" href="#get">Get Bifaria</a>
@@ -33,184 +34,225 @@
 
 <main>
   <section class="hero">
-    <div class="wrap hero-grid">
-      <div class="hero-copy">
-        <p class="eyebrow">On-device · Offline · No account</p>
-        <h1>Speak.<br>Bifaria writes it.<br><span class="grad">Or translates it.</span></h1>
-        <p class="lead">Dictation and translation that run on your iPhone and your computer. Your voice is turned into text on your device. Translation runs on your device too, unless you choose a cloud service, and then only the text goes to it.</p>
-        <div class="ctas">
-          <a class="btn" href="#get">Get Bifaria</a>
-          <a class="btn btn-ghost" href="#two-ways">See how it works</a>
-        </div>
-        <p class="fine">iPhone: 14-day free trial. Mac, Windows and Linux: free and open source.</p>
+    <h1>Talk in your language.<br>Send it in theirs.</h1>
+    <div class="pitch">
+      <p class="lead">A translate key for work. Press it, talk, press it again: the translation lands in your email, chat or AI prompt.</p>
+      <div class="ctas">
+        <a class="btn dl" href="https://github.com/eotsevych/bifaria/releases/latest">Download for your computer</a>
+        <a class="btn btn-line" href="https://apps.apple.com/app/id6826923565">Get it on iPhone</a>
       </div>
+      <p class="fine">Free and open source on computers. Free for 14 days on iPhone.</p>
+    </div>
 
-      <div class="demo" aria-hidden="true">
-        <div class="glow"></div>
-        <div class="pill" id="pill" data-state="listen">
-          <div class="pill-icon">
-            <span class="bars"><i></i><i></i><i></i><i></i><i></i></span>
-            <span class="dots"><i></i><i></i><i></i></span>
-            <span class="check">✓</span>
-          </div>
-          <div class="pill-text">
-            <b id="pill-title">Listening</b>
-            <small id="pill-sub">0:03</small>
-          </div>
-        </div>
-        <p class="demo-out" id="demo-out">&nbsp;</p>
+    <!-- Two lines rise out of the two keys and run through the same stops; violet skips Translate. -->
+    <div class="pipe" id="pipe" data-mode="translate">
+      <span class="line line-write" aria-hidden="true"></span>
+      <span class="line line-translate" aria-hidden="true"></span>
+      <ol>
+        <li>
+          <h2>Speak</h2>
+          <label>in <select id="from"><option value="en">English</option></select></label>
+          <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        </li>
+        <li>
+          <h2>Transcribe</h2>
+          <p class="note">On your device</p>
+          <p id="said" lang="en">I'm running a little late, start without me. I'll be there in ten minutes.</p>
+        </li>
+        <li class="translate-only">
+          <h2>Translate</h2>
+          <label>into <select id="to"><option value="es">Spanish</option></select></label>
+          <p id="translated" lang="es">Estoy un poco atrasado, empieza sin mí. Estaré allí en diez minutos.</p>
+        </li>
+        <li>
+          <h2>Paste</h2>
+          <p class="note">Where your cursor is</p>
+          <p class="composer" id="typed" lang="es">Estoy un poco atrasado, empieza sin mí. Estaré allí en diez minutos.</p>
+        </li>
+      </ol>
+    </div>
+
+    <div class="deck" id="two-ways">
+      <div class="keys">
+        <button class="key key-write" type="button" data-mode="dictate"><i aria-hidden="true">⌥</i><b>Write it</b><small>right option</small></button>
+        <button class="key key-translate" type="button" data-mode="translate"><i aria-hidden="true">⌃</i><b>Translate it</b><small>right control</small></button>
+      </div>
+      <p><b>Press a key.</b> On a Mac, the real ones on your keyboard work here too.</p>
+      <p><b>You pick the keys</b> when you first open Bifaria. Windows and Linux take any shortcut.</p>
+      <p><b>On iPhone, tap its back:</b> twice to write, three times to translate, once you set it up.</p>
+      <div class="pill" id="pill" data-state="done" aria-hidden="true">
+        <span class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="check">✓</span>
+        <span class="pill-text"><b id="pill-title">Pasted</b><small id="pill-sub">Translated offline</small></span>
       </div>
     </div>
   </section>
 
-  <section class="strip" aria-label="Highlights">
-    <div class="wrap strip-row">
-      <span>Runs on the Neural Engine</span>
-      <span>Works offline</span>
-      <span>No sign-up</span>
-      <span>Open source on computers</span>
-    </div>
-  </section>
-
-  <section class="section" id="two-ways">
+  <section class="band orange" id="uses">
     <div class="wrap">
-      <h2>One app, two ways to speak</h2>
-      <p class="section-lead">The name comes from Latin <i>bifarius</i>, "twofold". Every recording is one of two kinds, and the color tells you which.</p>
-      <div class="ways">
-        <article class="way way-dictate">
-          <span class="tag">Violet</span>
-          <h3>Dictate</h3>
-          <p>Speak in any language. Bifaria turns it into clean text with punctuation, numbers and no "um"s, then pastes it where your cursor is or copies it on iPhone.</p>
-          <ol class="steps">
-            <li>Press your hotkey, or double-tap the back of your iPhone</li>
-            <li>Speak</li>
-            <li>Press again. The text is ready.</li>
-          </ol>
-        </article>
-        <article class="way way-translate">
-          <span class="tag">Orange</span>
-          <h3>Dictate &amp; translate</h3>
-          <p>Speak in your language and get the text in another one. Write to a colleague in English while you think in Ukrainian, Spanish or German.</p>
-          <ol class="steps">
-            <li>Use the translate hotkey or shortcut</li>
-            <li>Speak in your language</li>
-            <li>Get the translation, ready to send</li>
-          </ol>
-        </article>
-      </div>
+      <h2>Where the orange key helps at work</h2>
+      <p class="lead">Bifaria made these translations offline on a Mac. They're unedited.</p>
+
+      <article class="use">
+        <div><h3>Answer a client</h3><p>They wrote in German. You answer in German, by talking in English.</p></div>
+        <p class="from"><small>You say, in English</small>Thank you for the feedback. We fixed everything and I will send you the updated presentation this afternoon.</p>
+        <p class="to"><small>They read, in German</small><span lang="de">Vielen Dank für das Feedback. Wir haben alles behoben und ich werde Ihnen die aktualisierte Präsentation heute Nachmittag zusenden.</span></p>
+      </article>
+      <article class="use">
+        <div><h3>Brief an AI agent</h3><p>Long prompts are easier to say than to type. Say them in the language you think in.</p></div>
+        <p class="from"><small>You say, in Ukrainian</small><span lang="uk">Знайди, чому після оновлення не працює вхід, і запропонуй два способи це виправити.</span></p>
+        <p class="to"><small>It reads, in English</small>Find out why the login does not work after the update, and suggest two ways to fix it.</p>
+      </article>
+      <article class="use">
+        <div><h3>Report a problem</h3><p>Describe it while you're looking at it. The ticket is written when you stop talking.</p></div>
+        <p class="from"><small>You say, in French</small><span lang="fr">La page de paiement se bloque quand le client change de devise. Cela arrive seulement sur téléphone.</span></p>
+        <p class="to"><small>The ticket says, in English</small>The payment page freezes when the customer changes the currency. This only happens on mobile phones.</p>
+      </article>
+      <article class="use">
+        <div><h3>Post a daily update</h3><p>Two sentences at the end of the day, in the language the whole team reads.</p></div>
+        <p class="from"><small>You say, in German</small><span lang="de">Heute habe ich den Bericht fertig gemacht. Morgen kümmere ich mich um die offenen Fragen vom Kunden.</span></p>
+        <p class="to"><small>The team reads, in English</small>Today I finished the report. Tomorrow I will take care of the open questions from the customer.</p>
+      </article>
     </div>
   </section>
 
-  <section class="section section-alt" id="features">
+  <section class="band violet" id="dictate">
     <div class="wrap">
-      <h2>Built for speed, kept on your device</h2>
-      <div class="grid">
-        <article class="card">
-          <h3>Fast on your own chip</h3>
-          <p>Parakeet runs on Apple's Neural Engine on iPhone and Mac. On Windows and Linux, Whisper uses your graphics card.</p>
-        </article>
-        <article class="card">
-          <h3>Translation without the internet</h3>
-          <p>Apple's on-device translation on iPhone and Mac, and offline translation models on Windows and Linux. Each language downloads once.</p>
-        </article>
-        <article class="card">
-          <h3>Works in any app</h3>
-          <p>On computers, a hotkey types into whatever you're using. On iPhone, Back Tap, the widget and the Dynamic Island start and stop a recording without opening Bifaria.</p>
-        </article>
-        <article class="card">
-          <h3>Text that's ready to send</h3>
-          <p>Pick a style: natural speech, a prompt for AI tools, or word for word. "Two hundred and fifty" becomes 250, and "4 30 PM" becomes 4:30 PM.</p>
-        </article>
-        <article class="card">
-          <h3>History you control</h3>
-          <p>Search, copy and fix past dictations while the recording plays. Keep audio and text, text only, or nothing at all.</p>
-        </article>
-        <article class="card">
-          <h3>Audio Lab</h3>
-          <p>Drop in a voice memo or a video and get the transcript, or try a different model or translation on a recording you kept.</p>
-        </article>
+      <h2>The violet key writes what you said, without the mess</h2>
+      <p class="edit"><del>Um,</del> let's move the call to <del>four thirty PM</del> <ins>4:30 PM</ins> and<del>, uh,</del> invite the design team.</p>
+      <div class="cols">
+        <p><b>Three ways to clean it up.</b> Natural speech, a prompt for AI tools, or word for word, exactly as you said it.</p>
+        <p><b>Any app, no window to open.</b> The text goes where your cursor is. On iPhone it's copied, ready to paste.</p>
+        <p><b>Kept only if you want.</b> History can save audio and text, text only, or nothing. Play a recording back while you fix a word.</p>
       </div>
     </div>
   </section>
 
-  <section class="section" id="privacy">
-    <div class="wrap privacy">
+  <section class="band ink" id="audio-lab">
+    <div class="wrap lab-grid">
       <div>
-        <h2>Your voice stays with you</h2>
-        <p class="section-lead">Most dictation apps send your voice to a server and charge you every month for it. Your phone and your computer can do this work themselves, so Bifaria does it there.</p>
-        <ul class="checks">
-          <li>Speech is turned into text on your device</li>
-          <li>Translation runs on your device too</li>
-          <li>The network is used only to download models</li>
-          <li>No account, no analytics on what you say</li>
-        </ul>
+        <h2>Already have a recording? Put it in Audio Lab</h2>
+        <p class="lead">Add a voice memo, a recorded meeting or a video. You get the text, and a translation if you need one.</p>
+        <p><b>On iPhone,</b> up to three speech models listen to the same file, as long as 12 hours. Bifaria marks the words they disagree on and keeps the one most of them heard.</p>
+        <p><b>On a computer,</b> run a recording again with another model, or translate its text again, and save the better one to History.</p>
       </div>
-      <div class="proof">
-        <h3>Don't take our word for it</h3>
-        <p>The code of the computer app is public. Anyone can read exactly what it does with your voice.</p>
-        <a class="btn btn-ghost" href="https://github.com/eotsevych/bifaria">Read the code on GitHub</a>
+      <figure class="sheet">
+        <p class="file"><b>client-call.m4a</b><span>47:12</span></p>
+        <div class="wave" id="wave" aria-hidden="true"></div>
+        <p class="transcript">So we agreed to move the launch to the <mark>fifteenth</mark>, and Anna sends the contract before Friday.</p>
+        <table>
+          <caption>What each model heard</caption>
+          <tr><th scope="row">Parakeet</th><td>fifteenth</td></tr>
+          <tr class="odd"><th scope="row">Whisper</th><td>fiftieth</td></tr>
+          <tr><th scope="row">Apple</th><td>fifteenth</td></tr>
+        </table>
+        <figcaption>An example of a disputed word on iPhone.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="features">
+    <div class="wrap">
+      <h2>Made for people who work in two languages</h2>
+      <div class="why-grid">
+        <blockquote>
+          <p>I dictate most of my prompts to AI agents. When I'm tired I switch to Ukrainian, and I want English to come out the other end. That's the whole reason this exists.</p>
+          <footer>Eugene Otsevich, who makes Bifaria</footer>
+        </blockquote>
+        <dl>
+          <dt>If it hears the wrong language</dt>
+          <dd>List the languages you don't speak. If Whisper takes your Ukrainian for Russian, Bifaria listens again in yours. On computers.</dd>
+          <dt>If the translation sounds off</dt>
+          <dd>What you actually said is saved with it, so you can check it and translate again.</dd>
+          <dt>If a name shouldn't get out</dt>
+          <dd>Names you list, emails, phone numbers and card numbers can be masked before the text is translated or pasted. On computers.</dd>
+          <dt>If the Wi-Fi is bad</dt>
+          <dd>Once your speech model and languages are downloaded, Bifaria works with the internet off.</dd>
+        </dl>
       </div>
     </div>
   </section>
 
-  <section class="section section-alt" id="get">
+  <section class="band tint" id="privacy">
+    <div class="wrap">
+      <h2>Where your words go</h2>
+      <dl class="where">
+        <div><dt>Your voice</dt><dd>Turned into text on your device. It isn't uploaded.</dd></div>
+        <div><dt>Your text</dt><dd>Translated on your device too. It leaves only if you pick a cloud translator on your computer, and then only the text goes.</dd></div>
+        <div><dt>Your account</dt><dd>There isn't one.</dd></div>
+      </dl>
+      <p>You don't have to take that on trust. The computer app's code is public: <a href="https://github.com/eotsevych/bifaria">read it on GitHub</a>.</p>
+    </div>
+  </section>
+
+  <section class="band orange" id="get">
     <div class="wrap">
       <h2>Get Bifaria</h2>
       <div class="plans">
-        <article class="plan">
+        <article>
+          <h3>Mac, Windows and Linux</h3>
+          <p class="price">Free</p>
+          <p>Open source, with no trial, no limits and no account. Updates arrive on their own.</p>
+          <a class="btn dl" href="https://github.com/eotsevych/bifaria/releases/latest">Download for your computer</a>
+          <p class="fine">macOS 11+, Windows 10 and 11, and Linux (AppImage, .deb, .rpm).</p>
+        </article>
+        <article>
           <h3>iPhone</h3>
           <p class="price">14 days free</p>
           <p>Everything included, no sign-up. Then a yearly plan or a one-time purchase. If you don't buy, your history and copying keep working; only recording stops.</p>
           <a class="btn" href="https://apps.apple.com/app/id6826923565">Download on the App Store</a>
           <p class="fine">iOS 18 or later.</p>
         </article>
-        <article class="plan plan-free">
-          <h3>Mac, Windows &amp; Linux</h3>
-          <p class="price">Free</p>
-          <p>Open source, with no trial, no limits and no account. Updates arrive on their own.</p>
-          <a class="btn" id="desktop-download" href="https://github.com/eotsevych/bifaria/releases/latest">Download for your computer</a>
-          <p class="fine">macOS 11+, Windows 10 &amp; 11, and Linux (AppImage, .deb, .rpm).</p>
-        </article>
       </div>
     </div>
   </section>
 
-  <section class="section" id="faq">
+  <section class="band" id="faq">
     <div class="wrap faq">
       <h2>Questions</h2>
-      <details>
-        <summary>Does it really work offline?</summary>
-        <p>Yes. Once a speech model and your translation languages are downloaded, Bifaria needs no internet connection at all.</p>
-      </details>
-      <details>
-        <summary>Which languages does it understand?</summary>
-        <p>Parakeet covers 25 European languages, including English, Ukrainian, Spanish, German and French. Whisper covers about a hundred. Translation languages depend on the service you choose.</p>
-      </details>
-      <details>
-        <summary>Why is the computer app free and the iPhone app paid?</summary>
-        <p>The computer app started as an open-source project and stays that way. The iPhone app has App Store costs and its own iOS work behind it. There's no subscription for servers, because there are no servers: you pay for the app, not for processing your voice.</p>
-      </details>
-      <details>
-        <summary>What happens when the iPhone trial ends?</summary>
-        <p>New recordings need a plan. Your history, logs and copying keep working, and nothing is deleted.</p>
-      </details>
-      <details>
-        <summary>Where do I get help?</summary>
-        <p>See the <a href="support.html">support page</a>, or <a href="https://github.com/eotsevych/bifaria/issues">open an issue</a> and we'll reply there.</p>
-      </details>
+      <div>
+        <details>
+          <summary>Which languages does it understand?</summary>
+          <p>Parakeet covers 25 European languages, including English, Ukrainian, Spanish, German and French. Whisper covers about a hundred. Translation languages depend on the service you choose.</p>
+        </details>
+        <details>
+          <summary>Does it only translate into English?</summary>
+          <p>No. Translation works in any direction the languages allow: speak English and send Spanish, or speak Ukrainian and send German. You choose the language it comes out in. English is the starting choice on computers.</p>
+        </details>
+        <details>
+          <summary>Does it really work offline?</summary>
+          <p>Yes. Once a speech model and your translation languages are downloaded, Bifaria needs no internet connection, unless you choose a cloud translator.</p>
+        </details>
+        <details>
+          <summary>Why is the computer app free and the iPhone app paid?</summary>
+          <p>The computer app started as an open-source project and stays that way. The iPhone app has App Store costs and its own iOS work behind it. There are no servers to pay for: you pay for the app, not for processing your voice.</p>
+        </details>
+        <details>
+          <summary>What happens when the iPhone trial ends?</summary>
+          <p>New recordings need a plan. Your history, logs and copying keep working, and nothing is deleted.</p>
+        </details>
+        <details>
+          <summary>What does the name mean?</summary>
+          <p>It comes from Latin <i>bifarius</i>, "twofold": what you say can be written or translated. Violet means written, orange means translated, in the app and on this page.</p>
+        </details>
+        <details>
+          <summary>Where do I get help?</summary>
+          <p>See the <a href="support.html">support page</a>, or <a href="https://github.com/eotsevych/bifaria/issues">open an issue</a> and we'll reply there.</p>
+        </details>
+      </div>
     </div>
   </section>
 </main>
 
 <footer class="footer">
   <div class="wrap footer-row">
-    <span class="brand brand-small"><img src="assets/icon.png" alt="" width="20" height="20">Bifaria</span>
+    <span class="brand"><img src="assets/icon.png" alt="" width="24" height="24">Bifaria</span>
     <nav aria-label="Footer">
       <a href="support.html">Support</a>
       <a href="privacy.html">Privacy Policy</a>
       <a href="https://github.com/eotsevych/bifaria">GitHub</a>
     </nav>
-    <span class="muted">© 2026 Eugene Otsevich</span>
+    <span>© 2026 Eugene Otsevich</span>
   </div>
 </footer>
 
