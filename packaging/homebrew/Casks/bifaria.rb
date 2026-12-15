@@ -4,8 +4,8 @@
 # After each release, run scripts/update_homebrew_cask.sh <version> to refresh version and sha256,
 # then copy this file to Casks/bifaria.rb in the tap repo (see DEPLOYMENT.md).
 cask "bifaria" do
-  version "1.0.4"
-  sha256 "09712f4b51a1f6f3ed2163f8c9f5b13fdab4678e0dbba98b7c7f17cd23b0051a"
+  version "1.0.5"
+  sha256 "e6f4f4c2bbb4396947a8fb9ffca9d54d947d1227505fb77a56c2f913fe718376"
 
   url "https://github.com/eotsevych/bifaria/releases/download/v#{version}/Bifaria_Universal.dmg"
   name "Bifaria"
