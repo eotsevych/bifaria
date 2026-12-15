@@ -2656,7 +2656,16 @@ impl AppController {
                     }),
                 );
 
-                let (trans_result, ms) = match route.translate(&settings, &pre_translate_text, &detected_effective).await {
+                let mut attempt = route.translate(&settings, &pre_translate_text, &detected_effective).await;
+                if let (Err(e), false) = (&attempt, is_cancelled()) {
+                    // One silent second try, whatever the error: Apple's first translation after a long
+                    // idle fails "not downloaded" for a downloaded pair, and the same text works moments
+                    // later (Logs: 8 of 15 first translations after 12+ h idle; every retry worked).
+                    log_stage_event(&data_dir, "TRANSLATE_SILENT_RETRY", &format!("First try failed after {} ms: {}; trying once more", trans_start.elapsed().as_millis(), e));
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    attempt = route.translate(&settings, &pre_translate_text, &detected_effective).await;
+                }
+                let (trans_result, ms) = match attempt {
                     Ok(t) => {
                         let ms = trans_start.elapsed().as_millis() as u64;
                         log_stage_event(
@@ -2682,7 +2691,7 @@ impl AppController {
                             from_name, to_name, route.describe(&settings), ms, e
                         );
                         log_stage_event(&data_dir, "TRANSLATE_ERROR", &format!("{}\n{}", detail, vitals.format_report()));
-                        log::error!("Translation failed: {}. Pasting the spoken text instead.", detail);
+                        log::error!("Translation failed: {}. Copying the spoken text instead.", detail);
                         translation_failed = true;
                         translation_fail_reason = e;
                         translation_error_detail = Some(detail);
@@ -2719,7 +2728,7 @@ impl AppController {
                         Err(e) => {
                             let detail = format!("{} → English via local Whisper ({:?}) failed: {}", detected_lang, whisper_model_path, e);
                             log_stage_event(&data_dir, "TRANSLATE_WHISPER_ERROR", &detail);
-                            log::error!("Local translation failed: {}. Pasting the spoken text instead.", detail);
+                            log::error!("Local translation failed: {}. Copying the spoken text instead.", detail);
                             translation_failed = true;
                             translation_fail_reason = format!("local Whisper translation failed: {}", e);
                             translation_error_detail = Some(detail);
@@ -2782,14 +2791,16 @@ impl AppController {
             let paste_start = Instant::now();
             // Err: not pasted (the text is on the clipboard). Ok(Some): pasted with a fallback
             // that may miss some apps; the note says what to do.
-            let pasted = if settings.auto_paste {
+            // A failed translation isn't pasted: the spoken text only goes to the clipboard.
+            let paste = settings.auto_paste && !translation_failed;
+            let pasted = if paste {
                 copy_and_paste(&final_text, settings.keep_clipboard)
             } else {
                 crate::paste::copy_to_clipboard(&final_text).map(|_| None)
             };
             let paste_ms = paste_start.elapsed().as_millis() as u64;
             match &pasted {
-                Ok(_) => log_stage_event(&data_dir, "PASTE", &format!("Auto-paste {} in {} ms", if settings.auto_paste { "dispatched" } else { "skipped" }, paste_ms)),
+                Ok(_) => log_stage_event(&data_dir, "PASTE", &format!("Auto-paste {} in {} ms", if paste { "dispatched" } else { "skipped" }, paste_ms)),
                 Err(e) => log_stage_event(&data_dir, "PASTE_FAILED", &format!("After {} ms: {}", paste_ms, e)),
             }
             perf.lap("paste");
@@ -2859,11 +2870,10 @@ impl AppController {
             crate::tray::set_retry_item(retry_label.as_deref());
 
             if translation_failed {
-                let what_was_pasted = if settings.auto_paste { "pasted" } else { "copied" };
                 let subtitle = if can_retry {
-                    format!("{}. Your spoken text was {} instead. Retry, or check your translation settings.", capitalize(&translation_fail_reason), what_was_pasted)
+                    format!("{}. Your spoken text is on the clipboard. Retry, or check your translation settings.", capitalize(&translation_fail_reason))
                 } else {
-                    format!("{}. Your spoken text was {} instead.", capitalize(&translation_fail_reason), what_was_pasted)
+                    format!("{}. Your spoken text is on the clipboard.", capitalize(&translation_fail_reason))
                 };
                 show_long_error_payload(
                     &app_handle,
@@ -2900,7 +2910,7 @@ impl AppController {
                 actions.push(format!("[TRANSLATION] Skipped ({})", skip_reason));
             } else if let Some(detail) = &translation_error_detail {
                 actions.push(format!("[TRANSLATION] FAILED: {}", detail));
-                actions.push("[TRANSLATION] Pasted the spoken text instead".to_string());
+                actions.push("[TRANSLATION] Copied the spoken text instead".to_string());
                 if can_retry {
                     actions.push("[TRANSLATION] Retry available from the pill or the tray menu".to_string());
                 }

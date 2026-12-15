@@ -224,24 +224,20 @@ fn remove_noise_markers(text: &str) -> String {
 // Step 2: Self-correction and false-start detection
 // ---------------------------------------------------------------------------
 
-/// Correction markers that signal the speaker is replacing a previous fragment.
+/// Correction markers that signal the speaker is replacing a previous fragment. Not "rather",
+/// "wait" or a bare "I mean": in real dictation they are ordinary words ("rather than", "wait for
+/// it", "I mean the stage build") far more often than corrections, and deleted real speech.
 const CORRECTION_MARKERS: &[&str] = &[
     "sorry,",
     "sorry",
     "no, i mean",
     "no i mean",
-    "i mean,",
-    "i mean",
     "actually,",
     "correction,",
     "correction:",
     "correction",
     "scratch that,",
     "scratch that",
-    "rather,",
-    "rather",
-    "wait,",
-    "wait",
     "no,",
 ];
 
@@ -330,12 +326,9 @@ fn apply_marker_corrections(sentence: &str) -> String {
     for marker in markers {
         let marker_lower = *marker;
 
-        // Skip "actually" and "rather" at sentence start — they often carry meaning.
+        // Skip "actually" at sentence start — it often carries meaning.
         // "Actually, the budget is fine" should not be treated as a correction.
-        if (marker_lower == "actually," || marker_lower == "rather,"
-            || marker_lower == "actually" || marker_lower == "rather")
-            && lower.starts_with(marker_lower)
-        {
+        if marker_lower == "actually," && lower.starts_with(marker_lower) {
             continue;
         }
 
@@ -372,9 +365,11 @@ fn apply_marker_corrections(sentence: &str) -> String {
     result
 }
 
-/// Words that make the marker after them an exclamation, not a correction: "Oh no, you
-/// couldn't", "Hey, wait!".
-const INTERJECTIONS: &[&str] = &["oh", "ah", "hey", "uh", "um", "oops", "well", "aw"];
+/// Words that make the marker after them part of the sentence, not a correction: "Oh no, you
+/// couldn't", "yes or no, …", "but no, it's disabled", "no, no, no, I don't like it".
+const INTERJECTIONS: &[&str] = &[
+    "oh", "ah", "hey", "uh", "um", "oops", "well", "aw", "but", "actually", "or", "if", "no", "yes",
+];
 
 /// Whether `marker` at byte `pos` of the lowercased sentence starts a correction: not at the start,
 /// a whole word (not the "no" in "piano"), not after an interjection, and with words after it to
@@ -398,40 +393,17 @@ fn is_correction_at(lower: &str, pos: usize, marker: &str) -> bool {
 fn find_clause_break(text: &str) -> usize {
     let trimmed = text.trim_end();
 
-    // Look for the last comma, semicolon, or sentence-level break.
-    if let Some(pos) = trimmed.rfind(", ") {
-        return pos;
-    }
-    if let Some(pos) = trimmed.rfind("; ") {
-        return pos;
-    }
-
-    // Otherwise, find the start of the last "phrase" —
-    // the last 1-4 words before the marker.
-    // We remove the last phrase since that is what the speaker is correcting.
-    let words: Vec<&str> = trimmed.split_whitespace().collect();
-    if words.len() <= 1 {
-        return 0;
-    }
-
-    // For short fragments ("Tuesday sorry"), remove one word.
-    // For longer ones, be conservative and remove at most 3 words.
-    let words_to_remove = (words.len()).min(3).max(1);
-    let keep = words.len() - words_to_remove;
-
-    // Find the byte position after the `keep`-th word.
-    let mut pos = 0;
-    for (i, word) in words.iter().enumerate() {
-        if i >= keep {
-            break;
-        }
-        // Find this word's position in the original text.
-        if let Some(found) = trimmed[pos..].find(word) {
-            pos += found + word.len();
+    // The clause after the last comma or semicolon, when it's short enough to be the fragment being
+    // corrected ("the office, room five sorry, room six"). A longer one is real speech: cutting back to
+    // it deleted 26 spoken words before "filter sorting sorry sorting".
+    if let Some(pos) = trimmed.rfind(", ").or_else(|| trimmed.rfind("; ")) {
+        if trimmed[pos + 2..].split_whitespace().count() <= 4 {
+            return pos;
         }
     }
 
-    pos
+    // Otherwise only the last word is corrected: "Schedule it for Tuesday sorry, Wednesday".
+    trimmed.rfind(char::is_whitespace).unwrap_or(0)
 }
 
 /// Splits text into rough sentences based on sentence-ending punctuation.
@@ -1395,9 +1367,18 @@ mod tests {
         let result = post_process_default(
             "Schedule it for Tuesday sorry, Wednesday at three"
         );
-        assert!(result.clean_text.contains("Wednesday"));
-        // "Tuesday" should be removed since the speaker corrected it.
+        // Only "Tuesday" goes: the speaker corrected it, not "it for".
+        assert!(result.clean_text.contains("Schedule it for Wednesday"), "{}", result.clean_text);
         assert!(!result.clean_text.contains("Tuesday"));
+    }
+
+    #[test]
+    fn test_self_correction_keeps_the_clause_before_a_long_comma() {
+        let result = post_process_default(
+            "So since we should have the localization, we need to add it into the settings so user might choose the models we need to add filter sorting sorry sorting by size",
+        );
+        assert!(result.clean_text.contains("we need to add it into the settings"), "{}", result.clean_text);
+        assert!(result.clean_text.contains("add filter sorting by size"), "{}", result.clean_text);
     }
 
     #[test]
@@ -1418,6 +1399,15 @@ mod tests {
             "I play the piano, and she sings.",
             "I'm waiting for you at the station.",
             "Tell them no.",
+            // Real dictations the cleanup cut short (Logs, Nov 3 to Dec 14).
+            "So the users will understand the main area from the first glance rather to read the text.",
+            "Can you check the runner, I mean the stage build for the UI?",
+            "Who told we explicitly wait for the fail reason in a separate field?",
+            "Question five is yes, is default, but no, the option is disabled.",
+            "And if it is yes or no, reference the acceptance criteria.",
+            "But actually no, I can't see the red page.",
+            "If no, I think it should be enough for you.",
+            "No, no, no, I don't like it.",
         ] {
             let result = post_process_default(text);
             let words = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).count();
