@@ -55,7 +55,8 @@ if [[ "${ENGINE_OPENVINO:-1}" != 0 ]]; then
   [[ -f "$archive" ]] || curl -L --fail -o "$archive" "$ov_url/$ov_file"
   echo "$ov_sha  $archive" | sha256sum -c -
   rm -rf "$work/openvino" && mkdir -p "$work/openvino"
-  if [[ $os == windows ]]; then unzip -q "$archive" -d "$work/openvino"; else tar -xzf "$archive" -C "$work/openvino"; fi
+  # Windows' own tar.exe (bsdtar) reads zip; GitHub's runner images stopped shipping unzip in Dec 2026.
+  if [[ $os == windows ]]; then "$(cygpath -S)/tar.exe" -xf "$archive" -C "$work/openvino"; else tar -xzf "$archive" -C "$work/openvino"; fi
   ov=$(echo "$work"/openvino/openvino_toolkit_*)
 
   eddy="$work/eddy"
