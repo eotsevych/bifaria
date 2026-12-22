@@ -50,7 +50,6 @@ const defaultSettings: BackendSettings = {
   apply_self_corrections: true,
   remove_noise_markers: true,
   collapse_redundancy: true,
-  annotate_ambiguity: true,
   normalize_structured_values: true,
   translation_provider: "Offline",
   device_backend: "auto",

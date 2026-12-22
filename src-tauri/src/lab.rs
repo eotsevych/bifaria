@@ -1,3 +1,4 @@
+use crate::app_controller::lock_model;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,8 +45,6 @@ pub struct LabExperimentRequest {
     #[serde(default = "lab_default_true")]
     pub collapse_redundancy: bool,
     #[serde(default = "lab_default_true")]
-    pub annotate_ambiguity: bool,
-    #[serde(default = "lab_default_true")]
     pub normalize_structured_values: bool,
     /// "off" | "light" | "balanced" | "strong", applied to the file before the models.
     #[serde(default)]
@@ -56,6 +55,11 @@ pub struct LabExperimentRequest {
 }
 
 fn lab_default_true() -> bool { true }
+
+/// Whether cleanup may treat the run's text as English.
+fn is_english(model_lang: &str, text: &str, req: &LabExperimentRequest) -> bool {
+    crate::translate::effective_language(model_lang, text, req.language.as_deref().unwrap_or("auto")) == "english"
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LabExperimentResult {
@@ -74,8 +78,6 @@ pub struct LabExperimentResult {
     pub original_audio_filename: String,
     pub vad_audio_filename: Option<String>,
     pub post_applied: Vec<String>,
-    pub uncertain_spans: Vec<String>,
-    pub requires_clarification: bool,
 }
 
 /// Reads WAV file samples into 16kHz float32.
@@ -522,7 +524,7 @@ pub async fn run_experiment(
     if is_parakeet {
         // One model at a time, unless there's room to keep the other (the dictation's) loaded too.
         if !room_for_two_models(&req.model_name) {
-            transcriber.lock().unwrap().unload();
+            lock_model(&transcriber).unload();
         }
         report(app_handle, "Loading the model", None);
         let model_dir = ParakeetTranscriber::ensure_model(app_handle, &req.model_name).await?;
@@ -539,7 +541,7 @@ pub async fn run_experiment(
                 for piece in &pieces {
                     yield_to_dictation(&app, &dictation_phase, done as f32 / total as f32);
                     let audio = &processed_samples[piece.clone()];
-                    let (text, _, ms, _) = pk_arc.lock().unwrap().transcribe(audio, &[0..audio.len()], &model_dir)?;
+                    let (text, _, ms, _) = lock_model(&pk_arc).transcribe(audio, &[0..audio.len()], &model_dir)?;
                     texts.push(text);
                     inference_ms += ms;
                     done += piece.len();
@@ -549,7 +551,7 @@ pub async fn run_experiment(
             })();
             // Freed now unless it's the dictation model, which the idle cleanup frees later.
             if !keep_loaded {
-                pk_arc.lock().unwrap().unload();
+                lock_model(&pk_arc).unload();
             }
             res
         })
@@ -580,11 +582,11 @@ pub async fn run_experiment(
                 remove_fillers: req.remove_filler_words,
                 convert_numbers: req.convert_numbers,
                 remove_stutters: req.remove_stutters,
+                english: is_english(&res.1, &raw_text, &req),
             },
             apply_self_corrections: req.apply_self_corrections,
             remove_noise_markers: req.remove_noise_markers,
             collapse_redundancy: req.collapse_redundancy,
-            annotate_ambiguity: req.annotate_ambiguity,
             normalize_structured_values: req.normalize_structured_values,
         });
         let final_clean = if !post.clean_text.is_empty() { post.clean_text.clone() } else { raw_text.clone() };
@@ -594,7 +596,6 @@ pub async fn run_experiment(
             if req.apply_self_corrections { v.push("self_corrections".to_string()); }
             if req.remove_noise_markers { v.push("noise_markers".to_string()); }
             if req.collapse_redundancy { v.push("redundancy".to_string()); }
-            if req.annotate_ambiguity { v.push("ambiguity".to_string()); }
             if req.normalize_structured_values { v.push("structured".to_string()); }
             v
         };
@@ -620,13 +621,11 @@ pub async fn run_experiment(
             original_audio_filename: req.audio_filename.clone(),
             vad_audio_filename,
             post_applied,
-            uncertain_spans: post.uncertain_spans.clone(),
-            requires_clarification: post.requires_clarification,
         })
     } else {
         // One model at a time, unless there's room to keep the other (the dictation's) loaded too.
         if !room_for_two_models(&req.model_name) {
-            parakeet_transcriber.lock().unwrap().unload();
+            lock_model(&parakeet_transcriber).unload();
         }
         report(app_handle, "Loading the model", None);
         let model_path = Transcriber::ensure_model(app_handle, &req.model_name).await?;
@@ -650,7 +649,7 @@ pub async fn run_experiment(
                 for (i, piece) in pieces.iter().enumerate() {
                     yield_to_dictation(&app, &dictation_phase, done as f32 / total as f32);
                     let audio = &processed_samples[piece.clone()];
-                    let r = tr_arc.lock().unwrap().transcribe_detailed(audio, &[0..audio.len()], &model_path, false, lang.as_deref())?;
+                    let r = lock_model(&tr_arc).transcribe_detailed(audio, &[0..audio.len()], &model_path, false, lang.as_deref())?;
                     // Segment times are within the piece; shifted to times in the whole file.
                     let offset_ms = (piece.start * 1000 / 16000) as i64;
                     all.segments.extend(r.segments.into_iter().map(|mut s| {
@@ -678,7 +677,7 @@ pub async fn run_experiment(
             })();
             // Freed now unless it's the dictation model, which the idle cleanup frees later.
             if !keep_loaded {
-                tr_arc.lock().unwrap().unload();
+                lock_model(&tr_arc).unload();
             }
             res
         })
@@ -706,11 +705,11 @@ pub async fn run_experiment(
                 remove_fillers: req.remove_filler_words,
                 convert_numbers: req.convert_numbers,
                 remove_stutters: req.remove_stutters,
+                english: is_english(&res.detected_lang, &raw_text, &req),
             },
             apply_self_corrections: req.apply_self_corrections,
             remove_noise_markers: req.remove_noise_markers,
             collapse_redundancy: req.collapse_redundancy,
-            annotate_ambiguity: req.annotate_ambiguity,
             normalize_structured_values: req.normalize_structured_values,
         });
         let final_clean = if !post.clean_text.is_empty() { post.clean_text.clone() } else { raw_text.clone() };
@@ -720,7 +719,6 @@ pub async fn run_experiment(
             if req.apply_self_corrections { v.push("self_corrections".to_string()); }
             if req.remove_noise_markers { v.push("noise_markers".to_string()); }
             if req.collapse_redundancy { v.push("redundancy".to_string()); }
-            if req.annotate_ambiguity { v.push("ambiguity".to_string()); }
             if req.normalize_structured_values { v.push("structured".to_string()); }
             v
         };
@@ -741,8 +739,6 @@ pub async fn run_experiment(
             original_audio_filename: req.audio_filename.clone(),
             vad_audio_filename,
             post_applied,
-            uncertain_spans: post.uncertain_spans.clone(),
-            requires_clarification: post.requires_clarification,
         })
     }
 }

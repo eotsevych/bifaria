@@ -232,6 +232,13 @@ pub fn set_engine_dir(dir: PathBuf) {
     }
 }
 
+/// `path`, unless it is the stand-in script a build without the helper ships (see build.rs).
+fn real_helper(path: PathBuf) -> Option<PathBuf> {
+    let mut head = [0; 2];
+    std::io::Read::read_exact(&mut fs::File::open(&path).ok()?, &mut head).ok()?;
+    (head != *b"#!").then_some(path)
+}
+
 /// The transcribe-cpp helper (src-tauri/engine), when bundled: next to Bifaria on a Mac with Apple
 /// silicon (a sidecar), in resources/engine on Windows and Linux.
 fn engine_helper() -> Option<PathBuf> {
@@ -243,9 +250,7 @@ fn engine_helper() -> Option<PathBuf> {
     } else {
         ENGINE_DIR.get()?.join(if cfg!(windows) { format!("{ENGINE_HELPER}.exe") } else { ENGINE_HELPER.to_string() })
     };
-    // A build without it ships a stand-in script (see build.rs).
-    let head = fs::read(&path).ok()?;
-    (!head.starts_with(b"#!")).then_some(path)
+    real_helper(path)
 }
 
 /// The device `v` runs on: the one picked in Settings if it can run there, else its first option.
@@ -560,9 +565,7 @@ fn ane_helper() -> Option<PathBuf> {
     if crate::apple_translate::macos_version().is_none_or(|(major, _)| major < 14) {
         return None;
     }
-    let path = std::env::current_exe().ok()?.parent()?.join(ANE_HELPER);
-    let head = fs::read(&path).ok()?;
-    (!head.starts_with(b"#!")).then_some(path)
+    real_helper(std::env::current_exe().ok()?.parent()?.join(ANE_HELPER))
 }
 
 /// The helper process, kept running so the model stays on the Neural Engine between dictations.

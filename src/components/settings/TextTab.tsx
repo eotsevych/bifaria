@@ -111,13 +111,6 @@ export default function TextTab({ t }: { t: Tokens }) {
                   accent={t.accent}
                 />
               </Row>
-              <Row label="Annotate ambiguities" hint="Mark uncertain phonetic spans with [?]" t={t}>
-                <Toggle
-                  value={settings.annotate_ambiguity ?? true}
-                  onChange={(v) => updateSettings({ annotate_ambiguity: v })}
-                  accent={t.accent}
-                />
-              </Row>
               <Row
                 label="Structured values"
                 hint="Format currency, dates, percentages into consistent tokens"
