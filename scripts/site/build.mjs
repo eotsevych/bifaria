@@ -63,7 +63,10 @@ function homePage(lang) {
     .concat(`<link rel="alternate" hreflang="x-default" href="${HOME}">`);
   return html
     .replace('<link rel="canonical"', `${alternates.join("\n")}\n<link rel="canonical"`)
-    .replace(`hreflang="${lang}" lang="${lang}">`, `hreflang="${lang}" lang="${lang}" aria-current="page">`);
+    .replace(
+      `hreflang="${lang}" lang="${lang}">`,
+      `hreflang="${lang}" lang="${lang}" aria-current="page">`,
+    );
 }
 
 rmSync(OUT, { recursive: true, force: true });

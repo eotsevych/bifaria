@@ -7,9 +7,9 @@ on:
     branches: [main]
     tags: ['v*']
     # Website-only changes do not need app builds (see pages.yml).
-    paths-ignore: ['site/**', '.github/workflows/pages.yml']
+    paths-ignore: ['site/**', 'scripts/site/**', '.github/workflows/pages.yml']
   pull_request:
-    paths-ignore: ['site/**', '.github/workflows/pages.yml']
+    paths-ignore: ['site/**', 'scripts/site/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:

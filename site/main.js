@@ -102,9 +102,21 @@ function stages() {
   const target = SAMPLES[to.value].name;
   return mode === "translate"
     ? [
-        { stop: 0, state: "listen", c: "#ff8a4c", title: "Listening", sub: `Translating to ${target}` },
+        {
+          stop: 0,
+          state: "listen",
+          c: "#ff8a4c",
+          title: "Listening",
+          sub: `Translating to ${target}`,
+        },
         { stop: 1, state: "work", c: "#00d4ff", title: "Transcribing", sub: "On this device" },
-        { stop: 2, state: "work", c: "#e58bdb", title: "Translating", sub: `${source.name} → ${target}` },
+        {
+          stop: 2,
+          state: "work",
+          c: "#e58bdb",
+          title: "Translating",
+          sub: `${source.name} → ${target}`,
+        },
         { stop: 3, state: "done", c: "#00e5a0", title: "Pasted", sub: "Translated offline" },
       ]
     : [
