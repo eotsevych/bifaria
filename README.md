@@ -42,7 +42,7 @@ No cloud audio upload. No browser required. Just tap your hotkey and speak.
 - **Micro-Sounds**: Subtly chimes on recording start and completion.
 
 ### 2. Local-First In-RAM Speech Recognition
-- **Zero Cloud Audio**: Audio records directly into computer memory (RAM). Zero audio files are saved to disk during speech.
+- **Zero Cloud Audio**: Audio records directly into computer memory (RAM). No audio is uploaded; what stays on disk afterwards follows your History mode (below).
 - **Parakeet TDT 0.6B**: Runs on Apple Neural Engine (ANE) for ultra-fast, near-zero latency English recognition.
 - **Whisper Models**: Bundled with `whisper.cpp` (Medium `q5_0`, Small, Base) for high accuracy multilingual recognition offline.
 - **Smart RAM Management**: Automatically unloads models from memory when idle to conserve system memory.
@@ -90,8 +90,8 @@ No cloud audio upload. No browser required. Just tap your hotkey and speak.
 
 ### 10. Privacy & History Storage Controls
 - **3 History Modes**:
-  - *Text Only (Default)*: Stores only text transcripts in local SQLite database.
-  - *Text + Audio*: Saves high-efficiency Opus voice recordings alongside text.
+  - *Text Only (Default)*: Stores text transcripts in a local SQLite database. The last recordings are also kept on disk until Bifaria restarts, for replay and retry.
+  - *Text + Audio*: Saves WAV voice recordings alongside text.
   - *Private Mode*: Stores everything in RAM only. Zero history is written to disk.
 - **Auto-Pruning**: Automatic 500 MB storage cap (FIFO auto-cleanup) and 30-day retention schedule.
 

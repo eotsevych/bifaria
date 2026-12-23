@@ -28,7 +28,7 @@ const FORMAT_OPTIONS = [
   {
     value: "text_only",
     label: "Transcript only",
-    hint: "Saves only the transcribed and translated text",
+    hint: "Saves only text. Recent recordings are kept until Bifaria restarts, for replay and retry",
   },
   {
     value: "private",

@@ -290,21 +290,7 @@ pub fn get_model_catalog() -> Vec<ModelCatalogItem> {
 }
 
 pub fn map_language_hint(lang: &str) -> Option<&'static str> {
-    let l = lang.trim().to_lowercase();
-    match l.as_str() {
-        "english" | "en" => Some("en"),
-        "ukrainian" | "uk" | "ua" => Some("uk"),
-        "spanish" | "es" => Some("es"),
-        "french" | "fr" => Some("fr"),
-        "german" | "de" => Some("de"),
-        "italian" | "it" => Some("it"),
-        "polish" | "pl" => Some("pl"),
-        "portuguese" | "pt" => Some("pt"),
-        "japanese" | "ja" => Some("ja"),
-        "chinese" | "zh" => Some("zh"),
-        "russian" | "ru" => Some("ru"),
-        _ => None,
-    }
+    crate::translate::find_language(lang).map(|(code, _)| code)
 }
 
 /// Whether Whisper may run on the GPU: Settings → Hardware acceleration isn't "CPU only".

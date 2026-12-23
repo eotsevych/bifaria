@@ -1,46 +1,168 @@
 use serde_json::json;
 use std::collections::HashSet;
 
+/// Every language Bifaria knows: its code (Whisper's), English name, and other spellings.
+const LANGUAGES: &[(&str, &str, &[&str])] = &[
+    ("en", "english", &["us", "англійська"]),
+    ("uk", "ukrainian", &["ua", "українська", "укр"]),
+    ("ru", "russian", &["російська", "русский"]),
+    ("de", "german", &["deutsch", "німецька"]),
+    ("es", "spanish", &["іспанська"]),
+    ("fr", "french", &["французька"]),
+    ("pl", "polish", &["польська"]),
+    ("ja", "japanese", &["японська"]),
+    ("it", "italian", &[]),
+    ("zh", "chinese", &[]),
+    ("pt", "portuguese", &[]),
+    ("ko", "korean", &[]),
+    ("nl", "dutch", &[]),
+    ("tr", "turkish", &[]),
+    ("ar", "arabic", &[]),
+    ("hi", "hindi", &[]),
+    ("th", "thai", &[]),
+    ("vi", "vietnamese", &[]),
+    ("id", "indonesian", &[]),
+    ("sv", "swedish", &[]),
+    ("da", "danish", &[]),
+    ("fi", "finnish", &[]),
+    ("he", "hebrew", &[]),
+    ("ms", "malay", &[]),
+    ("no", "norwegian", &["nb"]),
+];
+
+/// Those written in Latin letters.
+const LATIN_LANGUAGES: &[&str] = &[
+    "english", "german", "spanish", "french", "polish", "italian", "portuguese", "dutch", "turkish",
+    "vietnamese", "indonesian", "swedish", "danish", "finnish", "malay", "norwegian",
+];
+
+/// The table's (code, name) for a code, name or alias, in any case.
+pub fn find_language(name: &str) -> Option<(&'static str, &'static str)> {
+    let n = name.trim().to_lowercase();
+    LANGUAGES
+        .iter()
+        .find(|(code, lang, aliases)| n == *code || n == *lang || aliases.contains(&n.as_str()))
+        .map(|&(code, lang, _)| (code, lang))
+}
+
 pub fn normalize_lang(name: &str) -> String {
     let n = name.trim().to_lowercase();
     match n.as_str() {
         "none" | "no translation" | "no_translation" | "no-translation" | "off" | "disabled" => {
             "none".to_string()
         }
-        "uk" | "ukrainian" | "ua" | "українська" | "укр" => "ukrainian".to_string(),
-        "en" | "english" | "us" | "англійська" => "english".to_string(),
-        "ru" | "russian" | "російська" | "русский" => "russian".to_string(),
-        "de" | "german" | "deutsch" | "німецька" => "german".to_string(),
-        "es" | "spanish" | "іспанська" => "spanish".to_string(),
-        "fr" | "french" | "французька" => "french".to_string(),
-        "pl" | "polish" | "польська" => "polish".to_string(),
-        "ja" | "japanese" | "японська" => "japanese".to_string(),
-        _ => n,
+        _ => find_language(&n).map_or(n, |(_, lang)| lang.to_string()),
     }
 }
 
 pub fn format_lang_name(name: &str) -> String {
     let norm = normalize_lang(name);
-    match norm.as_str() {
-        "ukrainian" => "Ukrainian".to_string(),
-        "english" => "English".to_string(),
-        "spanish" => "Spanish".to_string(),
-        "french" => "French".to_string(),
-        "german" => "German".to_string(),
-        "italian" => "Italian".to_string(),
-        "polish" => "Polish".to_string(),
-        "japanese" => "Japanese".to_string(),
-        "chinese" => "Chinese".to_string(),
-        "russian" => "Russian".to_string(),
-        other if !other.is_empty() => {
-            let mut c = other.chars();
-            match c.next() {
-                None => String::new(),
-                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+    if norm == "unknown" {
+        return "Auto".to_string();
+    }
+    let mut c = norm.chars();
+    match c.next() {
+        None => "Auto".to_string(),
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+    }
+}
+
+/// Common words that belong to one of these languages only: a word is in one list, and words
+/// another of them also has ("in", "is", "we", "um", "er"...) are left out.
+const COMMON_WORDS: &[(&str, &str)] = &[
+    ("english", "the this that these those you your they them their its he she his him our what which who where when why how \
+        are were been being has had does did would could should must not and but with from about there here then than because \
+        some any something anything everything nothing think know need like look make take get got going say said tell give \
+        find work please thanks thank hello okay yes good morning tomorrow yesterday now very much many more most other another \
+        people time year day great really right thing things it if call only after before again every each both without \
+        ready use help write read talk speak start stop open check lot two three whole amazing add create remove change move \
+        delete new old tonight month into through while during since might went came made done wrong sure maybe first next \
+        too few same better up down out off home way buy hear remind didn doesn isn wasn"),
+    ("german", "ich und ist nicht ein eine einen einem einer mit von zu auch auf aber noch wie wir sie ihr mir mich dich uns \
+        habe haben sind kein keine heute gestern leider zeit nach bei wenn weil dass kann können muss soll möchte bitte danke \
+        sehr schon jetzt dann denn für über wann warum wo uhr hause essen krank denke kommt geht gibt vielleicht immer wieder \
+        etwas nichts alles mehr oder zum zur ins doch sich treffen bahnhof beim vom hatte wird wurde \
+        diese dieser dieses mein meine dein ihre unser gut neue neuen"),
+    ("french", "je nous vous ils elle elles les une pour dans avec bonjour merci salut oui très voudrais veux peux suis êtes \
+        sommes avons avez ont réserver soir aujourd hui demain beaucoup aussi ça cette ces mon chez pourquoi quand comment où \
+        être avoir fait faire temps toujours alors parce peu quelque est vie sont était faut ici rien tout tous donc leur cet \
+        au aux chaque nouveau nouvelle avait"),
+    ("spanish", "hola llamo gracias pero cómo qué dónde cuándo usted ustedes nosotros ellos ella yo muy bueno buenos días \
+        también ahora hoy mañana ayer quiero puedo tengo tiene soy estoy el los hacer algo eso esto aquí donde quién mucho sí las reunión hay más así hasta puede puedes hace cuando siempre fue \
+        nuestro nuestra necesito nuevo nueva después"),
+    ("italian", "ciao sono è che gli della questo questa anche più grazie buongiorno buonasera oggi domani ieri stai hai \
+        abbiamo hanno voglio molto bene perché allora ancora nel sul lei io noi voi loro tutto niente prego scusa vorrei andare dove dello dei degli delle allo nella nello dalla \
+        sta fatto essere puoi andiamo adesso dopo"),
+    ("portuguese", "olá você vocês obrigado obrigada não sim eu tudo bem uma é muito também agora hoje amanhã ontem estou \
+        quero tenho isso isto aqui então nós ele ela dos em meu minha seu fazer vou dia bom boa noite carro filho"),
+    ("dutch", "ik het een niet dat wat hoe waar wanneer waarom gaat vandaag gisteren hoi dank goed jij wij zij hij zijn \
+        heeft hebben heb moet wil maar ook nog voor naar bij aan uit deze probleem mijn jouw ons graag alstublieft geen veel \
+        heel natuurlijk omdat"),
+    ("polish", "nie jest się że dzień dobry cześć dziękuję proszę jak czy dla jestem mam masz będę będzie dzisiaj dziś jutro \
+        wczoraj bardzo może teraz tutaj gdzie kiedy dlaczego chcę mogę muszę lub tylko jeszcze już przez przy tego tym był była było są od \
+        więc nasz moje mój trzeba można"),
+    ("swedish", "och jag är inte att ett för hur mår idag tack mycket också jättebra ni hon oss vad när varför här där ska \
+        vill måste från mötet imorgon igår bra snälla någon något lite"),
+    ("danish", "jeg ikke hvad hvor hvordan hvorfor hvornår af til og blive bliver noget nogen meget også goddag farvel \
+        undskyld vil skal må kunne være været mange lidt dejlig selv fra hende"),
+];
+
+/// How much of the text points to each Latin-script language: its common words, and letters that
+/// give it away.
+fn latin_scores(clean: &str) -> Vec<(&'static str, usize)> {
+    let words: HashSet<&str> = clean.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has = |letters: &str| clean.chars().any(|c| letters.contains(c));
+    COMMON_WORDS
+        .iter()
+        .map(|&(lang, list)| {
+            let mut score = list.split_whitespace().filter(|w| words.contains(w)).count();
+            score += match lang {
+                // Swedish, Finnish and Turkish use ä ö ü too, so those only add a little.
+                "german" => 2 * has("ß") as usize + has("äöü") as usize,
+                "spanish" => 2 * has("ñ¿¡") as usize,
+                // Not ó or ć: Spanish, Portuguese and others have them.
+                "polish" => 2 * has("ąęłńśźż") as usize,
+                _ => 0,
+            };
+            (lang, score)
+        })
+        .collect()
+}
+
+fn is_latin_letter(c: char) -> bool {
+    c.is_alphabetic() && (c < '\u{0250}' || ('\u{1E00}'..='\u{1EFF}').contains(&c))
+}
+
+/// Mostly Latin letters.
+pub fn is_latin_text(text: &str) -> bool {
+    let latin = text.chars().filter(|&c| is_latin_letter(c)).count();
+    latin > 0 && 2 * latin >= text.chars().filter(|c| c.is_alphabetic()).count()
+}
+
+/// The language to act on: the model's answer when it gives one, else a guess from the text,
+/// else the spoken-language setting if it fits the script; "unknown" otherwise.
+pub fn effective_language(model_lang: &str, text: &str, source_lang: &str) -> String {
+    let model = normalize_lang(model_lang);
+    if !matches!(model.as_str(), "" | "auto" | "unknown") {
+        // Ukrainian and Russian are the usual confusion: the text's own letters win.
+        if model == "ukrainian" || model == "russian" {
+            let guess = detect_text_language(text);
+            if guess == "ukrainian" || guess == "russian" {
+                return guess;
             }
         }
-        _ => "Auto".to_string(),
+        return model;
     }
+    let guess = detect_text_language(text);
+    let source = normalize_lang(source_lang);
+    if LATIN_LANGUAGES.contains(&source.as_str()) && is_latin_text(text) {
+        let scores = latin_scores(&text.to_lowercase());
+        let score = |lang: &str| scores.iter().find(|(l, _)| *l == lang).map_or(0, |s| s.1);
+        if guess == "unknown" || score(&source) >= score(&guess) {
+            return source;
+        }
+    }
+    guess
 }
 
 pub fn detect_text_language(text: &str) -> String {
@@ -62,16 +184,6 @@ pub fn detect_text_language(text: &str) -> String {
     if clean.chars().any(|c| "ыэъё".contains(c)) {
         return "russian".to_string();
     }
-    if clean.chars().any(|c| "ąćęłńóśźż".contains(c)) {
-        return "polish".to_string();
-    }
-    if clean.chars().any(|c| "äöüß".contains(c)) {
-        return "german".to_string();
-    }
-    if clean.chars().any(|c| "ñ¿¡".contains(c)) {
-        return "spanish".to_string();
-    }
-
     let words: HashSet<&str> = clean
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -99,21 +211,11 @@ pub fn detect_text_language(text: &str) -> String {
     .cloned()
     .collect();
 
-    let en_words: HashSet<&str> = [
-        "the", "is", "and", "to", "of", "in", "that", "it", "for", "you", "with", "on", "as",
-        "have", "but", "be", "at", "this", "from", "or", "by", "we", "are", "not", "can",
-        "test", "okay", "let", "lets", "all", "hello", "good", "morning",
-    ]
-    .iter()
-    .cloned()
-    .collect();
-
     let uk_score = words.intersection(&uk_words).count();
     let ru_score = words.intersection(&ru_words).count();
-    let en_score = words.intersection(&en_words).count();
 
     let cyrillic_chars = text.chars().filter(|c| ('\u{0400}'..='\u{04FF}').contains(c)).count();
-    let latin_chars = text.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    let latin_chars = text.chars().filter(|&c| is_latin_letter(c)).count();
 
     if cyrillic_chars > latin_chars {
         if uk_score > ru_score {
@@ -137,8 +239,11 @@ pub fn detect_text_language(text: &str) -> String {
     }
 
     if latin_chars > 0 {
-        if en_score > 0 || latin_chars > 3 {
-            return "english".to_string();
+        let scores = latin_scores(&clean);
+        let best = scores.iter().map(|s| s.1).max().unwrap_or(0);
+        let mut leaders = scores.iter().filter(|s| s.1 == best);
+        if let (true, Some(&(lang, _)), None) = (best > 0, leaders.next(), leaders.next()) {
+            return lang.to_string();
         }
     }
 
@@ -161,17 +266,15 @@ pub fn should_skip(text: &str, whisper_lang: &str, source_lang: &str, target_lan
         return true;
     }
 
-    let mut detected = normalize_lang(whisper_lang);
-    if detected == "unknown" || detected == "auto" {
-        detected = detect_text_language(text);
-    }
+    let detected = effective_language(whisper_lang, text, source_lang);
 
     if detected == "unknown" {
         let source_norm = normalize_lang(source_lang);
         if source_norm != "auto" && source_norm != "unknown" && !source_norm.is_empty() {
             return true;
         }
-        return false;
+        // Short English often has no telling word ("Call Anna."): don't send it for translation.
+        return target_norm == "english" && is_latin_text(text);
     }
 
     // Already in target language
@@ -536,5 +639,44 @@ mod tests {
         let empty_res = render_prompt_template("", "Test speech", "Auto", "German");
         assert!(empty_res.contains("Translate the following text from the detected spoken language to German"));
         assert!(empty_res.contains("Test speech"));
+    }
+
+    #[test]
+    fn each_common_word_belongs_to_one_language() {
+        let mut seen = std::collections::HashMap::new();
+        for (lang, list) in COMMON_WORDS {
+            for word in list.split_whitespace() {
+                assert_eq!(seen.insert(word, lang), None, "{word} is listed twice");
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_mode_translates_what_is_not_english() {
+        for (text, spoken) in [
+            ("Bonjour, je voudrais réserver une table pour ce soir.", "French"),
+            ("Ich habe heute leider keine Zeit.", "German"),
+            ("Ciao, come stai oggi?", "Italian"),
+            ("Olá, tudo bem com você?", "Portuguese"),
+            ("Hoi, hoe gaat het vandaag?", "Dutch"),
+            ("Hej, hur mår du idag?", "Swedish"),
+            ("Hola, me llamo Juan y vivo en Madrid.", "Spanish"),
+            ("¿Cómo estás?", "Spanish"),
+        ] {
+            for spoken in [spoken, "Auto"] {
+                let lang = effective_language("auto", text, spoken);
+                assert!(!should_skip(text, &lang, spoken, "English"), "{text} ({spoken}) was taken for {lang}");
+            }
+        }
+        for (code, spoken) in [("it", "Italian"), ("pt", "Portuguese"), ("zh", "Chinese"), ("tr", "Turkish"), ("nl", "Dutch")] {
+            assert!(!should_skip("x", code, spoken, "English"), "{code}");
+        }
+        assert!(should_skip("Ciao, come stai oggi?", "auto", "Auto", "Italian"));
+        assert!(should_skip("Call Anna.", "auto", "Auto", "English"));
+        assert!(should_skip("Call Anna.", "auto", "Ukrainian", "English"));
+        assert!(should_skip("Anna Karenina.", "auto", "Auto", "English"));
+        assert_eq!(effective_language("auto", "Anna Karenina.", "Auto"), "unknown");
+        assert_eq!(effective_language("auto", "Anna Karenina.", "French"), "french");
+        assert_eq!(effective_language("auto", "I want to send this email to the whole team.", "Auto"), "english");
     }
 }

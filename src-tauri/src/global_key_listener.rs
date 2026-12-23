@@ -299,9 +299,8 @@ pub mod macos {
                 down_time.take().map(|t| t.elapsed()).unwrap_or_default()
             };
 
-            // If the user held the key for longer than 350ms (hold-to-talk gesture) and under 10 seconds,
-            // and the assistant is currently listening, release stops recording!
-            if elapsed.as_millis() >= 350 && elapsed.as_secs() < 10 && self.controller.is_listening() {
+            // Held longer than 350 ms is hold-to-talk: releasing stops the recording, however long it was.
+            if elapsed.as_millis() >= 350 && self.controller.is_listening() {
                 let controller = Arc::clone(&self.controller);
                 tauri::async_runtime::spawn(async move {
                     let _ = controller.toggle_recording("hotkey release (hold-to-talk)");

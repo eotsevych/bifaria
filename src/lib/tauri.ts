@@ -48,7 +48,6 @@ export interface BackendSettings {
   apply_self_corrections?: boolean;
   remove_noise_markers?: boolean;
   collapse_redundancy?: boolean;
-  annotate_ambiguity?: boolean;
   normalize_structured_values?: boolean;
   /** "LLM", "Custom API", "Apple" (Apple's on-device Translation, macOS 26+), "Apple Intelligence"
    * or "Offline" (Firefox Translations models on the CPU, any OS). */
@@ -856,7 +855,6 @@ export interface LabExperimentRequest {
   apply_self_corrections?: boolean;
   remove_noise_markers?: boolean;
   collapse_redundancy?: boolean;
-  annotate_ambiguity?: boolean;
   normalize_structured_values?: boolean;
   noise_reduction?: NoiseReduction;
   /** Same as dictation: long audio is transcribed in chunks cut at pauses. */
@@ -980,8 +978,6 @@ export interface LabExperimentResult {
   original_audio_filename: string;
   vad_audio_filename?: string | null;
   post_applied: string[];
-  uncertain_spans: string[];
-  requires_clarification: boolean;
 }
 
 export async function fetchLabAudioFiles(): Promise<LabAudioItem[]> {

@@ -1,7 +1,7 @@
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -283,11 +283,85 @@ pub fn is_private() -> bool {
     PRIVATE.load(Ordering::SeqCst)
 }
 
+/// The masking to apply before anything is written to the log file.
+static MASK: Mutex<Option<crate::masker::MaskConfig>> = Mutex::new(None);
+
+pub fn set_mask(config: crate::masker::MaskConfig) {
+    *MASK.lock().unwrap_or_else(|e| e.into_inner()) = Some(config);
+}
+
+/// Masks a log entry, leaving its "[date time]" alone: trimming reads it.
+fn masked(text: &str) -> String {
+    let Some(config) = MASK.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return text.to_string() };
+    let (stamp, rest) = text.split_at(if entry_time(text.as_bytes()).is_some() { 21 } else { 0 });
+    format!("{stamp}{}", crate::masker::apply_masking(rest, &config))
+}
+
+/// One writer at a time: appends and trimming both touch the files.
+static LOG_LOCK: Mutex<()> = Mutex::new(());
+
+/// The time of the entry this line starts: "[YYYY-MM-DD HH:MM:SS]".
+fn entry_time(line: &[u8]) -> Option<&[u8]> {
+    let stamp = line.get(..21)?;
+    let shaped = stamp.iter().zip(b"[0000-00-00 00:00:00]").all(|(c, want)| match want {
+        b'0' => c.is_ascii_digit(),
+        _ => c == want,
+    });
+    shaped.then(|| &stamp[1..20])
+}
+
+/// Drops entries older than `retention_days` (0 = never) from both log files.
+pub fn trim_log_files(data_dir: &Path, retention_days: u32) {
+    if retention_days == 0 {
+        return;
+    }
+    let cutoff = (Local::now() - chrono::Duration::days(retention_days.into())).format("%Y-%m-%d %H:%M:%S").to_string();
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for name in [OLD_LOG_FILE, LOG_FILE] {
+        let path = data_dir.join("logs").join(name);
+        if let Err(e) = trim_log(&path, cutoff.as_bytes()) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("Couldn't trim {:?}: {}", path, e);
+            }
+        }
+    }
+}
+
+/// Keeps the file from its first entry at or after `cutoff`; it is in time order.
+fn trim_log(path: &Path, cutoff: &[u8]) -> std::io::Result<()> {
+    let mut reader = BufReader::new(fs::File::open(path)?);
+    let mut line = Vec::new();
+    let mut dropping = false;
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        match entry_time(&line) {
+            Some(time) if time >= cutoff => break,
+            Some(_) => dropping = true,
+            None => {}
+        }
+    }
+    // Nothing dated is old: leave the file as it is.
+    if !dropping {
+        return Ok(());
+    }
+    let temp = path.with_extension("trimming");
+    let mut kept = fs::File::create(&temp)?;
+    kept.write_all(&line)?;
+    std::io::copy(&mut reader, &mut kept)?;
+    drop(reader);
+    fs::rename(&temp, path)
+}
+
 /// Appends to the pipeline log, keeping one older file once it reaches `MAX_LOG_BYTES`.
 fn append_log(data_dir: &Path, text: &str) {
     if is_private() {
         return;
     }
+    let text = masked(text);
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let logs_dir = data_dir.join("logs");
     let _ = fs::create_dir_all(&logs_dir);
     let log_file = logs_dir.join(LOG_FILE);
@@ -346,4 +420,27 @@ pub fn chunk_diagnostics(
         });
     }
     (chunks, actions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trimming_keeps_only_new_entries_with_their_extra_lines() {
+        let dir = std::env::temp_dir().join(format!("bifaria_log_trim_{}", std::process::id()));
+        let logs = dir.join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        let new = format!("[{}] [B] new\n  its second line\n", current_timestamp());
+        let old = "[2020-01-01 10:00:00] [A] old\n  Raw: \"old words\"\n";
+        fs::write(logs.join(LOG_FILE), format!("{old}{new}")).unwrap();
+        fs::write(logs.join(OLD_LOG_FILE), old).unwrap();
+
+        trim_log_files(&dir, 0);
+        assert_eq!(fs::read_to_string(logs.join(OLD_LOG_FILE)).unwrap(), old);
+        trim_log_files(&dir, 7);
+        assert_eq!(fs::read_to_string(logs.join(LOG_FILE)).unwrap(), new);
+        assert_eq!(fs::read_to_string(logs.join(OLD_LOG_FILE)).unwrap(), "");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

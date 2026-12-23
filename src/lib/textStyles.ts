@@ -9,10 +9,9 @@ type FormatKey =
   | "apply_self_corrections"
   | "remove_noise_markers"
   | "collapse_redundancy"
-  | "annotate_ambiguity"
   | "normalize_structured_values";
 
-/** Each preset sets these 9 settings; any other combination is Custom. */
+/** Each preset sets these 8 settings; any other combination is Custom. */
 export const PRESETS: Record<Preset, Record<FormatKey, boolean>> = {
   natural: {
     text_normalization: true,
@@ -23,7 +22,6 @@ export const PRESETS: Record<Preset, Record<FormatKey, boolean>> = {
     apply_self_corrections: false,
     remove_noise_markers: true,
     collapse_redundancy: false,
-    annotate_ambiguity: false,
     normalize_structured_values: true,
   },
   ai: {
@@ -34,7 +32,6 @@ export const PRESETS: Record<Preset, Record<FormatKey, boolean>> = {
     apply_self_corrections: true,
     remove_noise_markers: true,
     collapse_redundancy: true,
-    annotate_ambiguity: true,
     normalize_structured_values: true,
   },
   verbatim: {
@@ -45,7 +42,6 @@ export const PRESETS: Record<Preset, Record<FormatKey, boolean>> = {
     apply_self_corrections: false,
     remove_noise_markers: true,
     collapse_redundancy: false,
-    annotate_ambiguity: false,
     normalize_structured_values: false,
   },
 };

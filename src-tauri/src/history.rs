@@ -85,7 +85,7 @@ impl HistoryManager {
 
         let mut audio_file_rel: Option<String> = None;
 
-        if storage_mode == "text_audio" || storage_mode == "text_and_audio" {
+        if crate::settings::saves_audio(storage_mode) {
             if let Some(audio) = audio {
                 // Milliseconds, so two recordings that end in the same second keep their own files.
                 let filename = format!("rec_{}.wav", now.as_millis());
@@ -230,6 +230,11 @@ impl HistoryManager {
     pub fn enforce_retention_policy(&self, retention_days: u32) -> Result<(), String> {
         if retention_days == 0 {
             return Ok(()); // 0 means Never
+        }
+
+        // The log files hold the same text.
+        if let Some(data_dir) = self.audio_dir.parent() {
+            crate::pipeline_logger::trim_log_files(data_dir, retention_days);
         }
 
         let now = SystemTime::now()

@@ -7,7 +7,7 @@
 //! - Custom replacements (e.g. "John -> [NAME]")
 //! - Optional filters for emails, phone numbers, and credit cards
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -167,7 +167,14 @@ pub fn parse_rules(input: &str, default_mask: &str) -> Vec<MaskRule> {
 static EMAIL_REGEX: OnceLock<Regex> = OnceLock::new();
 static CARD_REGEX: OnceLock<Regex> = OnceLock::new();
 static PHONE_REGEX: OnceLock<Regex> = OnceLock::new();
+static INTERNATIONAL_REGEX: OnceLock<Regex> = OnceLock::new();
+static LOCAL_REGEX: OnceLock<Regex> = OnceLock::new();
+static DATE_REGEX: OnceLock<Regex> = OnceLock::new();
 static TOKEN_REGEX: OnceLock<Regex> = OnceLock::new();
+static JOINED_REGEX: OnceLock<Regex> = OnceLock::new();
+
+/// Apostrophes speech models and keyboards write for the same thing.
+const APOSTROPHES: [char; 3] = ['\'', '’', 'ʼ'];
 
 fn get_email_regex() -> &'static Regex {
     EMAIL_REGEX.get_or_init(|| {
@@ -175,21 +182,110 @@ fn get_email_regex() -> &'static Regex {
     })
 }
 
+/// 16 digits, or an Amex: 15 as 4-6-5.
 fn get_card_regex() -> &'static Regex {
     CARD_REGEX.get_or_init(|| {
-        Regex::new(r"\b(?:\d{4}[ -]?){3}\d{4}\b").unwrap()
+        Regex::new(r"\b(?:(?:\d{4}[ -]?){3}\d{4}|3[47]\d{2}[ -]?\d{6}[ -]?\d{5})\b").unwrap()
     })
 }
 
+/// US numbers.
 fn get_phone_regex() -> &'static Regex {
     PHONE_REGEX.get_or_init(|| {
         Regex::new(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b").unwrap()
     })
 }
 
+/// "+" and 8 to 15 digits.
+fn get_international_regex() -> &'static Regex {
+    INTERNATIONAL_REGEX.get_or_init(|| Regex::new(r"\+\(?\d(?:[ .()-]{0,2}\d){7,14}\b").unwrap())
+}
+
+/// A number starting with 0, written in groups; its digits are counted afterwards.
+fn get_local_regex() -> &'static Regex {
+    LOCAL_REGEX.get_or_init(|| Regex::new(r"(?:\(0\d{1,5}\)|\b0\d+)(?:[ .-]?\d+)*\b").unwrap())
+}
+
+fn get_date_regex() -> &'static Regex {
+    DATE_REGEX.get_or_init(|| {
+        Regex::new(r"\b(?:\d{1,2}[.-]\d{1,2}[.-](?:19|20)\d{2}|(?:19|20)\d{2}[.-]\d{1,2}[.-]\d{1,2})\b").unwrap()
+    })
+}
+
 fn get_token_regex() -> &'static Regex {
     TOKEN_REGEX.get_or_init(|| {
         Regex::new(r"([\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]+|\s+)").unwrap()
+    })
+}
+
+/// Words joined by apostrophes or hyphens: "В'ячеслав", "Jean-Luc".
+fn get_joined_regex() -> &'static Regex {
+    JOINED_REGEX.get_or_init(|| Regex::new(r"[\p{L}\p{N}_]+(?:['’ʼ-][\p{L}\p{N}_]+)+").unwrap())
+}
+
+fn mask_local_phones(text: &str) -> String {
+    get_local_regex()
+        .replace_all(text, |c: &Captures| {
+            let found = &c[0];
+            let digits = found.chars().filter(char::is_ascii_digit).count();
+            // Not the tail of a decimal ("3.05 ...").
+            let mut before = text[..c.get(0).map_or(0, |m| m.start())].chars().rev();
+            let decimal = matches!(before.next(), Some('.' | ',')) && before.next().is_some_and(|p| p.is_ascii_digit());
+            if (9..=11).contains(&digits) && !decimal && !get_date_regex().is_match(found) {
+                "[PHONE]".to_string()
+            } else {
+                found.to_string()
+            }
+        })
+        .into_owned()
+}
+
+fn lower_plain_apostrophes(s: &str) -> String {
+    let plain = |c| match c {
+        c if APOSTROPHES.contains(&c) => '\'',
+        'ς' => 'σ', // Greek's second small sigma
+        c => c,
+    };
+    s.chars().map(plain).flat_map(char::to_lowercase).collect()
+}
+
+/// Stands in the text for a rule's replacement until every rule has run, so no rule matches what
+/// another one wrote. Private-use characters: no speech model or keyboard writes them.
+const FIRST_MARK: u32 = 0xF0000;
+
+/// Puts `mark` in place of every whole-word occurrence of `pattern`, in any case.
+fn replace_exact(text: &str, pattern: &str, mark: char) -> String {
+    let pattern: String = pattern
+        .chars()
+        .map(|c| if APOSTROPHES.contains(&c) { "['’ʼ]".to_string() } else { regex::escape(&c.to_string()) })
+        .collect();
+    let Ok(re) = Regex::new(&format!("(?i){pattern}")) else { return text.to_string() };
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let (mut out, mut copied, mut at) = (String::new(), 0, 0);
+    while let Some(found) = re.find_at(text, at) {
+        if word(text[..found.start()].chars().next_back()) || word(text[found.end()..].chars().next()) {
+            // Part of a longer word; a later match may overlap this one.
+            at = found.start() + text[found.start()..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        out.push_str(&text[copied..found.start()]);
+        out.push(mark);
+        (copied, at) = (found.end(), found.end());
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// The mark of the first rule at least `threshold` percent like `word`.
+fn fuzzy_mark(word: &str, rules: &[(char, &MaskRule)], threshold: f64) -> Option<char> {
+    let word = lower_plain_apostrophes(word);
+    let word_len = word.chars().count();
+    rules.iter().find_map(|&(mark, rule)| {
+        let pattern = lower_plain_apostrophes(&rule.pattern);
+        let pattern_len = pattern.chars().count();
+        // Short words would give false positives; very different lengths can't reach the threshold.
+        let close = pattern_len >= 3 && word_len >= 3 && word_len.abs_diff(pattern_len) <= 3;
+        (close && similarity_ratio(&word, &pattern) * 100.0 >= threshold).then_some(mark)
     })
 }
 
@@ -209,100 +305,47 @@ pub fn apply_masking(text: &str, config: &MaskConfig) -> String {
         result = get_email_regex().replace_all(&result, "[EMAIL]").to_string();
     }
     if config.mask_phones {
+        result = get_international_regex().replace_all(&result, "[PHONE]").to_string();
+        result = mask_local_phones(&result);
         result = get_phone_regex().replace_all(&result, "[PHONE]").to_string();
     }
 
-    if config.rules.is_empty() {
-        return result;
-    }
-
-    // 2. Multi-word phrase rules (e.g. "John Doe", "Secret Project Alpha")
-    let mut multi_word_rules: Vec<&MaskRule> = config
-        .rules
-        .iter()
-        .filter(|r| r.pattern.contains(char::is_whitespace))
-        .collect();
-    multi_word_rules.sort_by(|a, b| b.pattern.len().cmp(&a.pattern.len()));
-
-    for rule in multi_word_rules {
-        let pattern_escaped = regex::escape(&rule.pattern);
-        if let Ok(re) = Regex::new(&format!(r"(?i)\b{}\b", pattern_escaped)) {
-            result = re.replace_all(&result, rule.replacement.as_str()).to_string();
+    // 2. Every rule as written, longest first
+    let rules: Vec<(char, &MaskRule)> = (FIRST_MARK..).filter_map(char::from_u32).zip(&config.rules).collect();
+    let mut longest_first = rules.clone();
+    longest_first.sort_by_key(|(_, rule)| std::cmp::Reverse(rule.pattern.len()));
+    // Building a search pattern is slow and every log line comes here: only for rules that can match.
+    let lower = lower_plain_apostrophes(&result);
+    for (mark, rule) in longest_first {
+        if !rule.pattern.is_empty() && lower.contains(&lower_plain_apostrophes(&rule.pattern)) {
+            result = replace_exact(&result, &rule.pattern, mark);
         }
     }
 
-    // 3. Single-word rules (Exact + Fuzzy matching)
-    let single_word_rules: Vec<&MaskRule> = config
-        .rules
-        .iter()
-        .filter(|r| !r.pattern.contains(char::is_whitespace))
-        .collect();
-
-    if single_word_rules.is_empty() {
-        return result;
-    }
-
-    let threshold_f64 = config.threshold.clamp(50, 100) as f64;
-    let mut token_pieces = Vec::new();
-
-    for cap in get_token_regex().captures_iter(&result) {
-        let token = cap.get(0).unwrap().as_str();
-
-        // Check if token is a word/alphanumeric sequence
-        let is_word = token.chars().any(|c| c.is_alphanumeric());
-
-        if !is_word {
-            token_pieces.push(token.to_string());
-            continue;
-        }
-
-        let token_lower: String = token.chars().flat_map(|c| c.to_lowercase()).collect();
-        let token_len = token_lower.chars().count();
-
-        let mut matched_replacement = None;
-
-        // Exact match check first (100% case-insensitive)
-        for rule in &single_word_rules {
-            let rule_lower: String = rule.pattern.chars().flat_map(|c| c.to_lowercase()).collect();
-            if token_lower == rule_lower {
-                matched_replacement = Some(rule.replacement.clone());
-                break;
+    // 3. Near misses of single-word rules (e.g. a name in another case ending)
+    if config.threshold < 100 {
+        let threshold = config.threshold.clamp(50, 100) as f64;
+        let single: Vec<_> = rules.iter().copied().filter(|(_, r)| !r.pattern.contains(char::is_whitespace)).collect();
+        let joined: Vec<_> =
+            single.iter().copied().filter(|(_, r)| r.pattern.contains(|c| c == '-' || APOSTROPHES.contains(&c))).collect();
+        for (regex, rules) in [(get_joined_regex(), joined), (get_token_regex(), single)] {
+            if !rules.is_empty() {
+                result = regex
+                    .replace_all(&result, |c: &Captures| fuzzy_mark(&c[0], &rules, threshold).map_or(c[0].to_string(), String::from))
+                    .into_owned();
             }
         }
-
-        // Fuzzy match check if exact match not found and threshold < 100
-        if matched_replacement.is_none() && config.threshold < 100 {
-            for rule in &single_word_rules {
-                let rule_lower: String = rule.pattern.chars().flat_map(|c| c.to_lowercase()).collect();
-                let rule_len = rule_lower.chars().count();
-
-                // Skip fuzzy comparison for very short words (< 3 chars) to avoid false positives
-                if rule_len < 3 || token_len < 3 {
-                    continue;
-                }
-
-                // Skip if length difference is too large for the threshold
-                let len_diff = (token_len as isize - rule_len as isize).unsigned_abs();
-                if len_diff > 3 {
-                    continue;
-                }
-
-                let ratio = similarity_ratio(&token_lower, &rule_lower) * 100.0;
-                if ratio >= threshold_f64 {
-                    matched_replacement = Some(rule.replacement.clone());
-                    break;
-                }
-            }
-        }
-
-        if let Some(rep) = matched_replacement {
-            token_pieces.push(rep);
-        } else {
-            token_pieces.push(token.to_string());
-        }
     }
 
-    token_pieces.join("")
+    // 4. The marks become the replacements, written as they are ("$CLIENT" stays "$CLIENT")
+    let mut out = String::with_capacity(result.len());
+    for c in result.chars() {
+        match (c as u32).checked_sub(FIRST_MARK).and_then(|i| config.rules.get(i as usize)) {
+            Some(rule) => out.push_str(&rule.replacement),
+            None => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -472,5 +515,49 @@ mod tests {
             out,
             "Email me at [EMAIL] or call [PHONE]. Card: ****-****-****-****."
         );
+    }
+
+    #[test]
+    fn names_with_punctuation_and_literal_replacements() {
+        let config = MaskConfig {
+            enabled: true,
+            rules: parse_rules("O'Brien\nВ'ячеслав\nJean-Luc\nAcme Inc.\nAT&T\nJohn Doe -> $CLIENT", "***"),
+            ..Default::default()
+        };
+        for (said, masked) in [
+            ("Ask O'Brien and O’Brien.", "Ask *** and ***."),
+            ("В'ячеслав тут, а В’ячеславу пиши.", "*** тут, а *** пиши."),
+            ("Jean-Luc's desk", "***'s desk"),
+            ("We bill Acme Inc. monthly", "We bill *** monthly"),
+            ("Call AT&T today", "Call *** today"),
+            ("Email John Doe now", "Email $CLIENT now"),
+        ] {
+            assert_eq!(apply_masking(said, &config), masked);
+        }
+    }
+
+    #[test]
+    fn no_rule_matches_what_another_wrote() {
+        let config = |rules| MaskConfig { enabled: true, rules: parse_rules(rules, "***"), ..Default::default() };
+        assert_eq!(apply_masking("Acme's plan, acme.", &config("Acme -> [ACME]")), "[ACME]'s plan, [ACME].");
+        assert_eq!(apply_masking("Anna met Boris", &config("Anna -> Boris\nBoris -> Carl")), "Boris met Carl");
+    }
+
+    #[test]
+    fn phones_and_amex_are_masked_and_dates_are_not() {
+        let config = MaskConfig { enabled: true, mask_phones: true, mask_cards: true, ..Default::default() };
+        for number in [
+            "+380 67 123 45 67",
+            "067 123 45 67",
+            "+48 601 234 567",
+            "+44 20 7946 0958",
+            "+49 30 901820",
+        ] {
+            assert_eq!(apply_masking(&format!("Call {number} today."), &config), "Call [PHONE] today.");
+        }
+        assert_eq!(apply_masking("Card 3782 822463 10005.", &config), "Card ****-****-****-****.");
+        for text in ["Due 01-02-2026.", "Due 2026-12-23.", "On 01-02-2026 10 people came."] {
+            assert_eq!(apply_masking(text, &config), text);
+        }
     }
 }

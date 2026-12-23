@@ -9,7 +9,7 @@ use crate::paste::copy_and_paste;
 use crate::pipeline_logger::{current_timestamp, log_stage_event, PipelineLogManager, TranscriptionDiagnosticLog};
 use crate::settings::{get_data_dir, AppSettings};
 use crate::transcribe::Transcriber;
-use crate::translate::{normalize_lang, should_skip};
+use crate::translate::should_skip;
 use crate::vad::trim_silence;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -788,7 +788,14 @@ fn show_long_error_payload(app_handle: &AppHandle, session_id: &Arc<AtomicU64>, 
 /// Ends a recording that produced no text. Idle right away, so the hotkey records again while the
 /// error is on screen; the error then hides itself unless a new recording has started.
 fn fail_recording(app_handle: &AppHandle, phase: &Mutex<AssistantPhase>, session_id: &Arc<AtomicU64>, session: u64, title: &str, subtitle: &str) {
-    *phase.lock().unwrap() = AssistantPhase::Idle;
+    {
+        // Checked under the lock: a cancel or a new recording owns the phase and pill now.
+        let mut phase = phase.lock().unwrap();
+        if session_id.load(Ordering::SeqCst) != session {
+            return;
+        }
+        *phase = AssistantPhase::Idle;
+    }
     show_long_error(app_handle, session_id, session, title, subtitle);
 }
 
@@ -810,6 +817,12 @@ fn show_long_message(app_handle: &AppHandle, session_id: &Arc<AtomicU64>, sessio
         hide_main_window(&app);
         set_pill_window_size(&app, PILL_WINDOW);
     });
+}
+
+/// Locks a speech model even after a panic inside it poisoned the lock; the crashed model is
+/// unloaded, so the next use loads it afresh.
+pub(crate) fn lock_model<T>(model: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    model.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn mask_config_from(settings: &AppSettings) -> crate::masker::MaskConfig {
@@ -854,6 +867,56 @@ fn inference_timeout(audio_sec: f32) -> Duration {
     Duration::from_secs_f32(30.0 + audio_sec.max(0.0) * 0.5)
 }
 
+/// The part of a recording's Logs entry that doesn't depend on how it went: no text yet.
+#[allow(clippy::too_many_arguments)]
+fn base_diagnostic_log(
+    logger: &PipelineLogManager,
+    settings: &AppSettings,
+    vad: &crate::vad::VadResult,
+    duration_sec: f32,
+    samples_count: usize,
+    session_audio: &Option<String>,
+    pipeline_ms: u64,
+) -> TranscriptionDiagnosticLog {
+    let (chunk_events, action_logs) = chunk_diagnostics(settings.audio_chunking, duration_sec, vad, samples_count);
+    TranscriptionDiagnosticLog {
+        id: logger.next_id(),
+        timestamp: current_timestamp(),
+        audio_duration_sec: duration_sec,
+        audio_samples_count: samples_count,
+        vad_trim_ms: vad.duration_ms,
+        vad_original_sec: vad.original_duration_sec,
+        vad_trimmed_sec: vad.trimmed_duration_sec,
+        vad_silence_removed_sec: vad.silence_removed_sec,
+        model_name: settings.model_name.clone(),
+        gpu_metal_active: Transcriber::is_metal_supported(),
+        threads_count: 0,
+        whisper_inference_ms: 0,
+        whisper_speed_factor: 0.0,
+        detected_lang: "unknown".to_string(),
+        raw_text: String::new(),
+        translation_skipped: true,
+        translation_skip_reason: String::new(),
+        translation_ms: 0,
+        translation_error: None,
+        translation_provider: None,
+        final_text: String::new(),
+        spoken_text: None,
+        clipboard_paste_ms: 0,
+        history_save_ms: 0,
+        total_pipeline_ms: pipeline_ms,
+        audio_filename: session_audio.clone(),
+        vad_audio_filename: Some("latest_vad_trimmed.wav".to_string()),
+        whisper_raw_output: None,
+        segments_count: 0,
+        chunk_events,
+        whole_track: !settings.audio_chunking,
+        action_logs,
+        history_id: None,
+        transcription_error: None,
+    }
+}
+
 /// Keeps a recording whose transcription failed: saves it to history and adds a Logs entry
 /// pointing at the whole recording, so it can be played back and retried with Second Try.
 #[allow(clippy::too_many_arguments)]
@@ -881,49 +944,15 @@ fn keep_failed_recording(
         settings,
     );
     let history_id = history_id.ok().filter(|id| *id > 0);
-    let (chunks, mut actions) = chunk_diagnostics(
-        settings.audio_chunking,
-        duration_sec,
-        &vad,
-        captured.speech.len(),
-    );
-    actions.push(format!("[FAILED] {}", reason));
-    let log = TranscriptionDiagnosticLog {
-        id: logger.next_id(),
-        timestamp: current_timestamp(),
-        audio_duration_sec: duration_sec,
-        audio_samples_count: captured.speech.len(),
-        vad_trim_ms: vad.duration_ms,
-        vad_original_sec: vad.original_duration_sec,
-        vad_trimmed_sec: vad.trimmed_duration_sec,
-        vad_silence_removed_sec: vad.silence_removed_sec,
-        model_name: settings.model_name.clone(),
-        gpu_metal_active: Transcriber::is_metal_supported(),
-        threads_count: 0,
-        whisper_inference_ms: 0,
-        whisper_speed_factor: 0.0,
-        detected_lang: "unknown".to_string(),
+    let mut log = TranscriptionDiagnosticLog {
         raw_text: marker,
-        translation_skipped: true,
         translation_skip_reason: "Transcription failed".to_string(),
-        translation_ms: 0,
-        translation_error: None,
-        translation_provider: None,
-        final_text: String::new(),
-        spoken_text: None,
-        clipboard_paste_ms: 0,
-        history_save_ms: 0,
-        total_pipeline_ms: pipeline_ms,
-        audio_filename: session_audio.clone(),
-        vad_audio_filename: Some("latest_vad_trimmed.wav".to_string()),
         whisper_raw_output: Some(reason.to_string()),
-        segments_count: 0,
-        chunk_events: chunks,
-        whole_track: !settings.audio_chunking,
-        action_logs: actions,
         history_id,
         transcription_error: Some(reason.to_string()),
+        ..base_diagnostic_log(logger, settings, vad, duration_sec, captured.speech.len(), session_audio, pipeline_ms)
     };
+    log.action_logs.push(format!("[FAILED] {}", reason));
     logger.add_log(log.clone(), data_dir);
     let _ = app_handle.emit("transcription-diagnostic-log", &log);
 }
@@ -964,6 +993,239 @@ async fn ensure_model_for_recording(
     result
 }
 
+/// What a speech model made of a recording.
+struct Transcript {
+    raw_text: String,
+    detected_lang: String,
+    inference_ms: u64,
+    thread_count: i32,
+    raw_output: String,
+    segments_count: usize,
+}
+
+/// Why a recording has no transcript: what to log, keep in History and show.
+struct TranscriptionFailure {
+    tag: &'static str,
+    message: String,
+    /// The line for the terminal log.
+    console: String,
+    reason: String,
+    title: &'static str,
+    detail: String,
+    /// Set for a timeout: the model named in the vitals file.
+    timed_out_model: Option<String>,
+}
+
+impl TranscriptionFailure {
+    fn model_missing(message: String, console: String, e: String) -> Self {
+        Self { tag: "MODEL_ERROR", message, console, reason: format!("Model download failed: {}", e), title: "Model Download Failed", detail: e, timed_out_model: None }
+    }
+
+    fn failed(tag: &'static str, message: String, console: String, e: String) -> Self {
+        Self { tag, message, console, reason: format!("Transcription failed: {}", e), title: "Transcription Failed", detail: e, timed_out_model: None }
+    }
+
+    fn timed_out(message: String, secs: u64, detail: String, model: &str) -> Self {
+        Self { tag: "TRANSCRIPTION_TIMEOUT", console: message.clone(), message, reason: format!("Transcription timed out after {}s", secs), title: "Transcription Timed Out", detail, timed_out_model: Some(model.to_string()) }
+    }
+}
+
+/// Transcribes a recording with the model picked in Settings.
+#[allow(clippy::too_many_arguments)]
+async fn transcribe_recording(
+    app_handle: &AppHandle,
+    data_dir: &std::path::Path,
+    settings: &AppSettings,
+    vad_res: &crate::vad::VadResult,
+    live_lang: Option<String>,
+    transcriber_arc: &Arc<Mutex<Transcriber>>,
+    parakeet_arc: &Arc<Mutex<crate::parakeet::ParakeetTranscriber>>,
+    transcribing_subtitle: &str,
+    perf: &mut crate::perf::PerfRun,
+) -> Result<Transcript, TranscriptionFailure> {
+    let is_parakeet = crate::parakeet::is_parakeet(&settings.model_name);
+    if is_parakeet {
+        // One model at a time, unless Audio Lab is using the other and there's room for both.
+        if !crate::lab::keep_both_models(&settings.model_name) {
+            lock_model(transcriber_arc).unload();
+        }
+        log_stage_event(data_dir, "PARAKEET_START", &format!("Starting Parakeet TDT inference on {} samples ({:.2} s)...", vad_res.samples.len(), vad_res.trimmed_duration_sec));
+        let model_dir = match ensure_model_for_recording(app_handle, &settings.model_name, transcribing_subtitle).await {
+            Ok(path) => {
+                log_stage_event(data_dir, "MODEL", &format!("Using Parakeet model at {:?}", path));
+                path
+            },
+            Err(e) => {
+                return Err(TranscriptionFailure::model_missing(
+                    format!("Failed to ensure Parakeet model: {}", e),
+                    format!("Failed to ensure Parakeet model: {}", e),
+                    e,
+                ));
+            }
+        };
+
+        perf.lap("model_ready");
+        let parakeet_clone = Arc::clone(parakeet_arc);
+        let vad_samples = vad_res.samples.clone();
+        let chunks = vad_res.ranges(settings.audio_chunking);
+        let model_dir_clone = model_dir.clone();
+
+        let timeout = inference_timeout(vad_res.trimmed_duration_sec);
+        let pk_transcribe_res = tokio::time::timeout(
+            timeout,
+            tokio::task::spawn_blocking(move || {
+                let mut pk = lock_model(&parakeet_clone);
+                pk.transcribe(&vad_samples, &chunks, &model_dir_clone)
+            }),
+        )
+        .await;
+
+        match pk_transcribe_res {
+            Ok(Ok(Ok(res))) => {
+                let raw_out = if res.0.is_empty() {
+                    "Parakeet TDT returned empty string (0 tokens)".to_string()
+                } else {
+                    format!("Parakeet TDT Output: \"{}\"", res.0)
+                };
+                log_stage_event(data_dir, "PARAKEET_DONE", &format!("Parakeet inference took {} ms | text: \"{}\"", res.2, res.0));
+                perf.lap("inference");
+                Ok(Transcript { raw_text: res.0, detected_lang: res.1, inference_ms: res.2, thread_count: res.3, raw_output: raw_out, segments_count: 1 })
+            },
+            Ok(Ok(Err(e))) => Err(TranscriptionFailure::failed(
+                "PARAKEET_ERROR",
+                format!("Parakeet transcription error: {}", e),
+                format!("Parakeet transcription error: {}", e),
+                e,
+            )),
+            Ok(Err(join_err)) => {
+                lock_model(parakeet_arc).unload();
+                let e = format!("Parakeet worker panicked: {}", join_err);
+                Err(TranscriptionFailure::failed("PARAKEET_ERROR", e.clone(), e.clone(), e))
+            }
+            Err(_timeout) => Err(TranscriptionFailure::timed_out(
+                format!("Parakeet timed out after {}s!", timeout.as_secs()),
+                timeout.as_secs(),
+                format!("Parakeet {}s timeout", timeout.as_secs()),
+                "Parakeet TDT",
+            )),
+        }
+    } else {
+        // One model at a time, unless Audio Lab is using the other and there's room for both.
+        if !crate::lab::keep_both_models(&settings.model_name) {
+            lock_model(parakeet_arc).unload();
+        }
+        let model_path = match ensure_model_for_recording(app_handle, &settings.model_name, transcribing_subtitle).await {
+            Ok(path) => {
+                log_stage_event(data_dir, "MODEL", &format!("Using Whisper model {} at {:?}", settings.model_name, path));
+                path
+            },
+            Err(e) => {
+                return Err(TranscriptionFailure::model_missing(
+                    format!("Failed to ensure model {}: {}", settings.model_name, e),
+                    format!("Failed to ensure Whisper model: {}", e),
+                    e,
+                ));
+            }
+        };
+
+        perf.lap("model_ready");
+        log_stage_event(data_dir, "WHISPER_START", &format!("Starting transcription on {} samples ({:.2} s)...", vad_res.samples.len(), vad_res.trimmed_duration_sec));
+        let samples_clone = vad_res.samples.clone();
+        let chunks = vad_res.ranges(settings.audio_chunking);
+        let model_path_clone = model_path.clone();
+        let transcriber_clone = Arc::clone(transcriber_arc);
+
+        // After live pieces, the rest keeps their language.
+        let lang_hint = live_lang
+            .or_else(|| crate::transcribe::map_language_hint(&settings.source_lang).map(str::to_string));
+        // Bigger Whisper models load and run slower (Large v3 is 1.1 GB): more time per 500 MB.
+        let model_mb = std::fs::metadata(&model_path).map(|m| m.len() / (1024 * 1024)).unwrap_or(0);
+        let timeout = inference_timeout(vad_res.trimmed_duration_sec).mul_f32((model_mb as f32 / 500.0).max(1.0));
+        let inference_res = tokio::time::timeout(
+            timeout,
+            tokio::task::spawn_blocking(move || {
+                let mut tr = lock_model(&transcriber_clone);
+                tr.transcribe_detailed(&samples_clone, &chunks, &model_path_clone, false, lang_hint.as_deref())
+            }),
+        )
+        .await;
+
+        match inference_res {
+            Ok(Ok(Ok(mut res))) => {
+                log_stage_event(data_dir, "WHISPER_DONE", &format!("Inference took {} ms | detected_lang: \"{}\" | text: \"{}\"", res.inference_ms, res.detected_lang, res.text));
+                perf.lap("inference");
+
+                // Automatic re-recognition check for excluded languages:
+                if !settings.excluded_languages.trim().is_empty()
+                    && crate::translate::is_language_excluded(&res.detected_lang, &res.text, &settings.excluded_languages)
+                {
+                    let fallback_lang = crate::translate::get_fallback_language_for_excluded(
+                        &settings.source_lang,
+                        &settings.target_lang,
+                        &res.text,
+                        &settings.excluded_languages,
+                    );
+
+                    log_stage_event(
+                        data_dir,
+                        "EXCLUDED_LANG_DETECTED",
+                        &format!(
+                            "Detected excluded language '{}' (text: \"{}\"). Automatically re-transcribing with forced '{}'...",
+                            res.detected_lang, res.text, fallback_lang
+                        ),
+                    );
+
+                    let samples_retry = vad_res.samples.clone();
+                    let chunks_retry = vad_res.ranges(settings.audio_chunking);
+                    let model_retry = model_path.clone();
+                    let transcriber_retry = Arc::clone(transcriber_arc);
+                    let forced_hint = crate::transcribe::map_language_hint(&fallback_lang);
+
+                    let retry_res = tokio::time::timeout(
+                        timeout,
+                        tokio::task::spawn_blocking(move || {
+                            let mut tr = lock_model(&transcriber_retry);
+                            tr.transcribe_detailed(&samples_retry, &chunks_retry, &model_retry, false, forced_hint)
+                        }),
+                    )
+                    .await;
+
+                    if let Ok(Ok(Ok(recovered))) = retry_res {
+                        log_stage_event(
+                            data_dir,
+                            "EXCLUDED_LANG_RECOVERED",
+                            &format!(
+                                "Successfully re-transcribed to forced '{}' in {} ms: \"{}\"",
+                                fallback_lang, recovered.inference_ms, recovered.text
+                            ),
+                        );
+                        res = recovered;
+                    }
+                }
+
+                Ok(Transcript { raw_text: res.text, detected_lang: res.detected_lang, inference_ms: res.inference_ms, thread_count: res.thread_count, raw_output: res.raw_output, segments_count: res.segments.len() })
+            },
+            Ok(Ok(Err(e))) => Err(TranscriptionFailure::failed(
+                "WHISPER_ERROR",
+                format!("Whisper transcription error: {}", e),
+                format!("Transcription error: {}", e),
+                e,
+            )),
+            Ok(Err(join_err)) => {
+                lock_model(transcriber_arc).unload();
+                let e = format!("Whisper worker panicked: {}", join_err);
+                Err(TranscriptionFailure::failed("WHISPER_ERROR", e.clone(), e.clone(), e))
+            }
+            Err(_timeout) => Err(TranscriptionFailure::timed_out(
+                format!("Transcription timed out after {}s!", timeout.as_secs()),
+                timeout.as_secs(),
+                format!("{}s timeout on {}", timeout.as_secs(), settings.model_name),
+                &settings.model_name,
+            )),
+        }
+    }
+}
+
 pub struct AppController {
     app_handle: AppHandle,
     phase: Arc<Mutex<AssistantPhase>>,
@@ -996,9 +1258,16 @@ impl AppController {
         crate::transcribe::set_device_backend(&settings.device_backend);
         crate::parakeet::set_devices(&settings.model_devices);
         crate::pipeline_logger::set_private(crate::settings::is_private(&settings.storage_mode));
+        crate::pipeline_logger::set_mask(mask_config_from(&settings));
         let history = Arc::new(HistoryManager::new()?);
 
         let _ = history.enforce_retention_policy(settings.retention_days);
+        // Left for replay by the last launch; only audio-saving modes keep them.
+        if !crate::settings::saves_audio(&settings.storage_mode) {
+            for name in ["latest_recording.wav", "latest_vad_trimmed.wav"] {
+                let _ = std::fs::remove_file(get_data_dir().join(name));
+            }
+        }
 
         let phase = Arc::new(Mutex::new(AssistantPhase::Idle));
         let recorder = Arc::new(AudioRecorder::new());
@@ -1046,14 +1315,14 @@ impl AppController {
                         let mut tr_unloaded = false;
                         let mut pk_unloaded = false;
                         {
-                            let mut tr = transcriber_idle.lock().unwrap();
+                            let mut tr = lock_model(&transcriber_idle);
                             if tr.has_context() {
                                 tr.unload();
                                 tr_unloaded = true;
                             }
                         }
                         {
-                            let mut pk = parakeet_idle.lock().unwrap();
+                            let mut pk = lock_model(&parakeet_idle);
                             if pk.has_model() {
                                 pk.unload();
                                 pk_unloaded = true;
@@ -1109,7 +1378,7 @@ impl AppController {
             let parakeet = Arc::clone(&self.parakeet_transcriber);
             let dir = crate::parakeet::ParakeetTranscriber::get_model_dir(&settings.model_name);
             return Some(Box::new(move |piece: &[f32]| {
-                let mut pk = parakeet.lock().unwrap_or_else(|e| e.into_inner());
+                let mut pk = lock_model(&parakeet);
                 let (text, ..) = pk.transcribe(piece, &[0..piece.len()], &dir)?;
                 Ok(Piece { text, lang: None })
             }));
@@ -1119,7 +1388,7 @@ impl AppController {
         let excluded = settings.excluded_languages.clone();
         let mut lang = crate::transcribe::map_language_hint(&settings.source_lang).map(str::to_string);
         Some(Box::new(move |piece: &[f32]| {
-            let mut tr = transcriber.lock().unwrap_or_else(|e| e.into_inner());
+            let mut tr = lock_model(&transcriber);
             let res = tr.transcribe_detailed(piece, &[0..piece.len()], &path, false, lang.as_deref())?;
             // The first piece sets the language for the rest. One in an excluded language is
             // re-transcribed in another, so that recording goes the usual way, whole.
@@ -1181,9 +1450,10 @@ impl AppController {
             // Core ML picks the device when the model loads; the next dictation loads it there.
             // Off the UI thread: a dictation or Audio Lab run may hold the model for minutes.
             let pk = self.parakeet_transcriber.clone();
-            std::thread::spawn(move || pk.lock().unwrap().unload());
+            std::thread::spawn(move || lock_model(&pk).unload());
         }
         crate::pipeline_logger::set_private(crate::settings::is_private(&new_settings.storage_mode));
+        crate::pipeline_logger::set_mask(mask_config_from(&new_settings));
         crate::tray::sync_translation_menu(&new_settings);
         if devices_changed {
             // Listing devices can take seconds on Linux; this may run on the UI thread (Settings, tray, pill).
@@ -1193,12 +1463,13 @@ impl AppController {
 
         // Single Model Policy: If active model changed, drop the other from RAM immediately
         if old_model != new_settings.model_name {
+            // Off the UI thread, like above.
             if crate::parakeet::is_parakeet(&new_settings.model_name) {
-                let mut tr = self.transcriber.lock().unwrap();
-                tr.unload();
+                let tr = self.transcriber.clone();
+                std::thread::spawn(move || lock_model(&tr).unload());
             } else {
-                let mut pk = self.parakeet_transcriber.lock().unwrap();
-                pk.unload();
+                let pk = self.parakeet_transcriber.clone();
+                std::thread::spawn(move || lock_model(&pk).unload());
             }
         }
 
@@ -1231,24 +1502,40 @@ impl AppController {
     pub fn is_model_loaded(&self) -> bool {
         // try_lock: a model loading holds its lock for seconds (17 s on the first Neural Engine
         // load), and stopping a recording asks this for the tray icon; waiting froze the stop.
-        let tr_loaded = self.transcriber.try_lock().map(|t| t.has_context()).unwrap_or(false);
-        let pk_loaded = self.parakeet_transcriber.try_lock().map(|p| p.has_model()).unwrap_or(false);
+        use std::sync::TryLockError::Poisoned;
+        let tr_loaded = match self.transcriber.try_lock() {
+            Ok(t) => t.has_context(),
+            Err(Poisoned(e)) => e.into_inner().has_context(),
+            Err(_) => false,
+        };
+        let pk_loaded = match self.parakeet_transcriber.try_lock() {
+            Ok(p) => p.has_model(),
+            Err(Poisoned(e)) => e.into_inner().has_model(),
+            Err(_) => false,
+        };
         tr_loaded || pk_loaded
     }
 
     pub fn eject_model(&self) {
-        let mut did = false;
-        if let Ok(mut t) = self.transcriber.lock() {
-            if t.has_context() { t.unload(); did = true; }
-        }
-        if let Ok(mut pk) = self.parakeet_transcriber.lock() {
-            if pk.has_model() { pk.unload(); did = true; }
-        }
-        if did {
-            crate::tray::update_tray_model_status(&self.app_handle, false);
-            crate::settings::get_data_dir(); // ensure data dir exists for log
-            crate::pipeline_logger::log_stage_event(&crate::settings::get_data_dir(), "EJECT_MODEL", "User ejected LLM from RAM via Control Center");
-        }
+        // Off the UI thread (the tray calls this): a transcription may hold a model for minutes.
+        let (transcriber, parakeet) = (self.transcriber.clone(), self.parakeet_transcriber.clone());
+        let app_handle = self.app_handle.clone();
+        std::thread::spawn(move || {
+            let mut did = false;
+            {
+                let mut t = lock_model(&transcriber);
+                if t.has_context() { t.unload(); did = true; }
+            }
+            {
+                let mut pk = lock_model(&parakeet);
+                if pk.has_model() { pk.unload(); did = true; }
+            }
+            if did {
+                crate::tray::update_tray_model_status(&app_handle, false);
+                crate::settings::get_data_dir(); // ensure data dir exists for log
+                crate::pipeline_logger::log_stage_event(&crate::settings::get_data_dir(), "EJECT_MODEL", "User ejected LLM from RAM via Control Center");
+            }
+        });
     }
 
     pub fn get_audio_data(&self, filename: Option<String>) -> Result<String, String> {
@@ -2006,28 +2293,28 @@ impl AppController {
             if is_parakeet {
                 // One model at a time, unless Audio Lab is using the other and there's room for both.
                 if !crate::lab::keep_both_models(&model_name) {
-                    transcriber_cl.lock().unwrap().unload();
+                    lock_model(&transcriber_cl).unload();
                 }
                 if let Ok(dir) = crate::parakeet::ParakeetTranscriber::ensure_model(&app_handle_cl, &model_name).await {
                     {
-                        let mut pk = parakeet_cl.lock().unwrap();
+                        let mut pk = lock_model(&parakeet_cl);
                         let _ = pk.prewarm(&dir);
                     }
                     crate::tray::update_tray_model_status(&app_handle_cl, true);
                     // On Apple Silicon, fetch the Neural Engine build once, then switch to it.
                     if crate::parakeet::ParakeetTranscriber::download_neural_engine_model(&app_handle_cl, &model_name).await {
                         let dir = crate::parakeet::ParakeetTranscriber::get_model_dir(&model_name);
-                        let mut pk = parakeet_cl.lock().unwrap();
+                        let mut pk = lock_model(&parakeet_cl);
                         let _ = pk.prewarm(&dir);
                     }
                 }
             } else {
                 // One model at a time, unless Audio Lab is using the other and there's room for both.
                 if !crate::lab::keep_both_models(&model_name) {
-                    parakeet_cl.lock().unwrap().unload();
+                    lock_model(&parakeet_cl).unload();
                 }
                 if let Ok(path) = crate::transcribe::Transcriber::ensure_model(&app_handle_cl, &model_name).await {
-                    let mut tr = transcriber_cl.lock().unwrap();
+                    let mut tr = lock_model(&transcriber_cl);
                     let _ = tr.prewarm(&path);
                     crate::tray::update_tray_model_status(&app_handle_cl, true);
                 }
@@ -2202,214 +2489,38 @@ impl AppController {
             perf.lap("save_audio");
 
             // Step 2 & 3: Model inference
-            let (raw_text, detected_lang, whisper_inference_ms, thread_count, whisper_raw_output, segments_count) = if is_parakeet {
-                // One model at a time, unless Audio Lab is using the other and there's room for both.
-                if !crate::lab::keep_both_models(&settings.model_name) {
-                    transcriber_arc.lock().unwrap().unload();
-                }
-                log_stage_event(&data_dir, "PARAKEET_START", &format!("Starting Parakeet TDT inference on {} samples ({:.2} s)...", vad_res.samples.len(), vad_res.trimmed_duration_sec));
-                let model_dir = match ensure_model_for_recording(&app_handle, &settings.model_name, &transcribing_subtitle).await {
-                    Ok(path) => {
-                        log_stage_event(&data_dir, "MODEL", &format!("Using Parakeet model at {:?}", path));
-                        path
-                    },
-                    Err(e) => {
-                        let vitals = crate::vitals::SystemVitals::collect();
-                        log_stage_event(&data_dir, "MODEL_ERROR", &format!("Failed to ensure Parakeet model: {}\n{}", e, vitals.format_report()));
-                        perf.set_outcome("failed");
-                        keep_failed_recording(&history_arc, &pipeline_logger_arc, &app_handle, &captured, &settings, &vad_res, duration_sec, &data_dir, &session_audio, pipeline_start.elapsed().as_millis() as u64, &format!("Model download failed: {}", e));
-                        log::error!("Failed to ensure Parakeet model: {}", e);
-                        fail_recording(&app_handle, &phase_arc, &session_id_arc, session, "Model Download Failed", &format!("{}. {}", e, vitals.short_summary()));
-                        return;
-                    }
-                };
-
-                perf.lap("model_ready");
-                let parakeet_clone = Arc::clone(&parakeet_arc);
-                let vad_samples = vad_res.samples.clone();
-                let chunks = vad_res.ranges(settings.audio_chunking);
-                let model_dir_clone = model_dir.clone();
-
-                let timeout = inference_timeout(vad_res.trimmed_duration_sec);
-                let pk_transcribe_res = tokio::time::timeout(
-                    timeout,
-                    tokio::task::spawn_blocking(move || {
-                        let mut pk = parakeet_clone.lock().unwrap();
-                        pk.transcribe(&vad_samples, &chunks, &model_dir_clone)
-                    }),
-                )
-                .await;
-
-                match pk_transcribe_res {
-                    Ok(Ok(Ok(res))) => {
-                        let raw_out = if res.0.is_empty() {
-                            "Parakeet TDT returned empty string (0 tokens)".to_string()
-                        } else {
-                            format!("Parakeet TDT Output: \"{}\"", res.0)
-                        };
-                        log_stage_event(&data_dir, "PARAKEET_DONE", &format!("Parakeet inference took {} ms | text: \"{}\"", res.2, res.0));
-                        perf.lap("inference");
-                        (res.0, res.1, res.2, res.3, raw_out, 1)
-                    },
-                    Ok(Ok(Err(e))) => {
-                        let vitals = crate::vitals::SystemVitals::collect();
-                        log_stage_event(&data_dir, "PARAKEET_ERROR", &format!("Parakeet transcription error: {}\n{}", e, vitals.format_report()));
-                        perf.set_outcome("failed");
-                        keep_failed_recording(&history_arc, &pipeline_logger_arc, &app_handle, &captured, &settings, &vad_res, duration_sec, &data_dir, &session_audio, pipeline_start.elapsed().as_millis() as u64, &format!("Transcription failed: {}", e));
-                        log::error!("Parakeet transcription error: {}", e);
-                        fail_recording(&app_handle, &phase_arc, &session_id_arc, session, "Transcription Failed", &format!("{}. {}", e, vitals.short_summary()));
-                        return;
-                    },
-                    Ok(Err(join_err)) => {
-                        log::error!("Parakeet worker panicked: {:?}", join_err);
-                        (String::new(), "auto".to_string(), 0, 4, format!("Parakeet Panic: {:?}", join_err), 0)
-                    },
-                    Err(_timeout) => {
-                        let vitals = crate::vitals::SystemVitals::collect();
-                        let vitals_report = vitals.format_report();
-                        log_stage_event(&data_dir, "TRANSCRIPTION_TIMEOUT", &format!("Parakeet timed out after {}s!\n{}", timeout.as_secs(), vitals_report));
-                        perf.set_outcome("failed");
-                        keep_failed_recording(&history_arc, &pipeline_logger_arc, &app_handle, &captured, &settings, &vad_res, duration_sec, &data_dir, &session_audio, pipeline_start.elapsed().as_millis() as u64, &format!("Transcription timed out after {}s", timeout.as_secs()));
-                        log::error!("Parakeet timed out after {}s!\n{}", timeout.as_secs(), vitals_report);
-
-                        let vitals_log = data_dir.join("system_vitals_on_timeout.log");
-                        let _ = std::fs::write(&vitals_log, format!("{}\nTimestamp: {}\nAudio Duration: {:.2}s\nModel: Parakeet TDT\n", vitals_report, current_timestamp(), vad_res.trimmed_duration_sec));
-
-                        fail_recording(&app_handle, &phase_arc, &session_id_arc, session, "Transcription Timed Out", &format!("Parakeet {}s timeout. {}", timeout.as_secs(), vitals.short_summary()));
-                        return;
-                    }
-                }
-            } else {
-                // One model at a time, unless Audio Lab is using the other and there's room for both.
-                if !crate::lab::keep_both_models(&settings.model_name) {
-                    parakeet_arc.lock().unwrap().unload();
-                }
-                let model_path = match ensure_model_for_recording(&app_handle, &settings.model_name, &transcribing_subtitle).await {
-                    Ok(path) => {
-                        log_stage_event(&data_dir, "MODEL", &format!("Using Whisper model {} at {:?}", settings.model_name, path));
-                        path
-                    },
-                    Err(e) => {
-                        let vitals = crate::vitals::SystemVitals::collect();
-                        log_stage_event(&data_dir, "MODEL_ERROR", &format!("Failed to ensure model {}: {}\n{}", settings.model_name, e, vitals.format_report()));
-                        perf.set_outcome("failed");
-                        keep_failed_recording(&history_arc, &pipeline_logger_arc, &app_handle, &captured, &settings, &vad_res, duration_sec, &data_dir, &session_audio, pipeline_start.elapsed().as_millis() as u64, &format!("Model download failed: {}", e));
-                        log::error!("Failed to ensure Whisper model: {}", e);
-                        fail_recording(&app_handle, &phase_arc, &session_id_arc, session, "Model Download Failed", &format!("{}. {}", e, vitals.short_summary()));
-                        return;
-                    }
-                };
-
-                perf.lap("model_ready");
-                log_stage_event(&data_dir, "WHISPER_START", &format!("Starting transcription on {} samples ({:.2} s)...", vad_res.samples.len(), vad_res.trimmed_duration_sec));
-                let samples_clone = vad_res.samples.clone();
-                let chunks = vad_res.ranges(settings.audio_chunking);
-                let model_path_clone = model_path.clone();
-                let transcriber_clone = Arc::clone(&transcriber_arc);
-
-                // After live pieces, the rest keeps their language.
-                let lang_hint = live
-                    .as_ref()
-                    .and_then(|done| done.lang.clone())
-                    .or_else(|| crate::transcribe::map_language_hint(&settings.source_lang).map(str::to_string));
-                // Bigger Whisper models load and run slower (Large v3 is 1.1 GB): more time per 500 MB.
-                let model_mb = std::fs::metadata(&model_path).map(|m| m.len() / (1024 * 1024)).unwrap_or(0);
-                let timeout = inference_timeout(vad_res.trimmed_duration_sec).mul_f32((model_mb as f32 / 500.0).max(1.0));
-                let inference_res = tokio::time::timeout(
-                    timeout,
-                    tokio::task::spawn_blocking(move || {
-                        let mut tr = transcriber_clone.lock().unwrap();
-                        tr.transcribe_detailed(&samples_clone, &chunks, &model_path_clone, false, lang_hint.as_deref())
-                    }),
-                )
-                .await;
-
-                match inference_res {
-                    Ok(Ok(Ok(mut res))) => {
-                        log_stage_event(&data_dir, "WHISPER_DONE", &format!("Inference took {} ms | detected_lang: \"{}\" | text: \"{}\"", res.inference_ms, res.detected_lang, res.text));
-                        perf.lap("inference");
-
-                        // Automatic re-recognition check for excluded languages:
-                        if !settings.excluded_languages.trim().is_empty()
-                            && crate::translate::is_language_excluded(&res.detected_lang, &res.text, &settings.excluded_languages)
-                        {
-                            let fallback_lang = crate::translate::get_fallback_language_for_excluded(
-                                &settings.source_lang,
-                                &settings.target_lang,
-                                &res.text,
-                                &settings.excluded_languages,
+            // After live pieces, the rest keeps their language.
+            let live_lang = live.as_ref().and_then(|done| done.lang.clone());
+            let transcribed = transcribe_recording(&app_handle, &data_dir, &settings, &vad_res, live_lang, &transcriber_arc, &parakeet_arc, &transcribing_subtitle, &mut perf).await;
+            if transcribed.is_ok() {
+                crate::tray::update_tray_model_status(&app_handle, true);
+            }
+            // A cancelled run is neither pasted nor kept as failed.
+            if is_cancelled() {
+                perf.set_outcome("cancelled");
+                log_stage_event(&data_dir, "CANCELLED", "Aborted before language detection / translation: cancelled by user");
+                return;
+            }
+            let Transcript { raw_text, detected_lang, inference_ms: whisper_inference_ms, thread_count, raw_output: whisper_raw_output, segments_count } = match transcribed {
+                Ok(transcript) => transcript,
+                Err(failure) => {
+                    let vitals = crate::vitals::SystemVitals::collect();
+                    let report = vitals.format_report();
+                    log_stage_event(&data_dir, failure.tag, &format!("{}\n{}", failure.message, report));
+                    perf.set_outcome("failed");
+                    keep_failed_recording(&history_arc, &pipeline_logger_arc, &app_handle, &captured, &settings, &vad_res, duration_sec, &data_dir, &session_audio, pipeline_start.elapsed().as_millis() as u64, &failure.reason);
+                    match &failure.timed_out_model {
+                        Some(model) => {
+                            log::error!("{}\n{}", failure.console, report);
+                            let _ = std::fs::write(
+                                data_dir.join("system_vitals_on_timeout.log"),
+                                format!("{}\nTimestamp: {}\nAudio Duration: {:.2}s\nModel: {}\n", report, current_timestamp(), vad_res.trimmed_duration_sec, model),
                             );
-
-                            log_stage_event(
-                                &data_dir,
-                                "EXCLUDED_LANG_DETECTED",
-                                &format!(
-                                    "Detected excluded language '{}' (text: \"{}\"). Automatically re-transcribing with forced '{}'...",
-                                    res.detected_lang, res.text, fallback_lang
-                                ),
-                            );
-
-                            let samples_retry = vad_res.samples.clone();
-                            let chunks_retry = vad_res.ranges(settings.audio_chunking);
-                            let model_retry = model_path.clone();
-                            let transcriber_retry = Arc::clone(&transcriber_arc);
-                            let forced_hint = crate::transcribe::map_language_hint(&fallback_lang);
-
-                            let retry_res = tokio::time::timeout(
-                                timeout,
-                                tokio::task::spawn_blocking(move || {
-                                    let mut tr = transcriber_retry.lock().unwrap();
-                                    tr.transcribe_detailed(&samples_retry, &chunks_retry, &model_retry, false, forced_hint)
-                                }),
-                            )
-                            .await;
-
-                            if let Ok(Ok(Ok(recovered))) = retry_res {
-                                log_stage_event(
-                                    &data_dir,
-                                    "EXCLUDED_LANG_RECOVERED",
-                                    &format!(
-                                        "Successfully re-transcribed to forced '{}' in {} ms: \"{}\"",
-                                        fallback_lang, recovered.inference_ms, recovered.text
-                                    ),
-                                );
-                                res = recovered;
-                            }
                         }
-
-                        (res.text, res.detected_lang, res.inference_ms, res.thread_count, res.raw_output, res.segments.len())
-                    },
-                    Ok(Ok(Err(e))) => {
-                        let vitals = crate::vitals::SystemVitals::collect();
-                        log_stage_event(&data_dir, "WHISPER_ERROR", &format!("Whisper transcription error: {}\n{}", e, vitals.format_report()));
-                        perf.set_outcome("failed");
-                        keep_failed_recording(&history_arc, &pipeline_logger_arc, &app_handle, &captured, &settings, &vad_res, duration_sec, &data_dir, &session_audio, pipeline_start.elapsed().as_millis() as u64, &format!("Transcription failed: {}", e));
-                        log::error!("Transcription error: {}", e);
-                        fail_recording(&app_handle, &phase_arc, &session_id_arc, session, "Transcription Failed", &format!("{}. {}", e, vitals.short_summary()));
-                        return;
-                    },
-                    Ok(Err(join_err)) => {
-                        log::error!("Whisper worker panicked: {:?}", join_err);
-                        (String::new(), "unknown".to_string(), 0, 4, format!("Whisper Panic: {:?}", join_err), 0)
-                    },
-                    Err(_timeout) => {
-                        let vitals = crate::vitals::SystemVitals::collect();
-                        let vitals_report = vitals.format_report();
-                        log_stage_event(&data_dir, "TRANSCRIPTION_TIMEOUT", &format!("Transcription timed out after {}s!\n{}", timeout.as_secs(), vitals_report));
-                        perf.set_outcome("failed");
-                        keep_failed_recording(&history_arc, &pipeline_logger_arc, &app_handle, &captured, &settings, &vad_res, duration_sec, &data_dir, &session_audio, pipeline_start.elapsed().as_millis() as u64, &format!("Transcription timed out after {}s", timeout.as_secs()));
-                        log::error!("Transcription timed out after {}s!\n{}", timeout.as_secs(), vitals_report);
-
-                        let vitals_log_path = data_dir.join("system_vitals_on_timeout.log");
-                        let _ = std::fs::write(
-                            &vitals_log_path,
-                            format!("{}\nTimestamp: {}\nAudio Duration: {:.2}s\nModel: {}\n",
-                                vitals_report, current_timestamp(), vad_res.trimmed_duration_sec, settings.model_name)
-                        );
-
-                        fail_recording(&app_handle, &phase_arc, &session_id_arc, session, "Transcription Timed Out", &format!("{}s timeout on {}. {}", timeout.as_secs(), settings.model_name, vitals.short_summary()));
-                        return;
+                        None => log::error!("{}", failure.console),
                     }
+                    fail_recording(&app_handle, &phase_arc, &session_id_arc, session, failure.title, &format!("{}. {}", failure.detail, vitals.short_summary()));
+                    return;
                 }
             };
             let raw_text = match &live {
@@ -2419,53 +2530,18 @@ impl AppController {
                 None => raw_text,
             };
 
-            crate::tray::update_tray_model_status(&app_handle, true);
-
             if raw_text.is_empty() || raw_text == "[BLANK_AUDIO]" {
-                let (chunks, mut actions) = chunk_diagnostics(
-                    settings.audio_chunking,
-                    duration_sec,
-                    &vad_res,
-                    raw_samples.len(),
-                );
-                actions.push("[RESULT] Audio was blank or below confidence threshold".to_string());
-
-                let empty_log = TranscriptionDiagnosticLog {
-                    id: pipeline_logger_arc.next_id(),
-                    timestamp: current_timestamp(),
-                    audio_duration_sec: duration_sec,
-                    audio_samples_count: raw_samples.len(),
-                    vad_trim_ms: vad_res.duration_ms,
-                    vad_original_sec: vad_res.original_duration_sec,
-                    vad_trimmed_sec: vad_res.trimmed_duration_sec,
-                    vad_silence_removed_sec: vad_res.silence_removed_sec,
-                    model_name: settings.model_name.clone(),
-                    gpu_metal_active: Transcriber::is_metal_supported(),
+                let mut empty_log = TranscriptionDiagnosticLog {
                     threads_count: thread_count,
                     whisper_inference_ms,
-                    whisper_speed_factor: 0.0,
                     detected_lang: detected_lang.clone(),
                     raw_text: if raw_text.is_empty() { "[No speech recognized]".to_string() } else { raw_text.clone() },
-                    translation_skipped: true,
                     translation_skip_reason: "Empty transcription / Blank audio".to_string(),
-                    translation_ms: 0,
-                    translation_error: None,
-                    translation_provider: None,
-                    final_text: String::new(),
-                    spoken_text: None,
-                    clipboard_paste_ms: 0,
-                    history_save_ms: 0,
-                    total_pipeline_ms: pipeline_start.elapsed().as_millis() as u64,
-                    audio_filename: session_audio.clone(),
-                    vad_audio_filename: Some("latest_vad_trimmed.wav".to_string()),
                     whisper_raw_output: Some(whisper_raw_output.clone()),
                     segments_count,
-                    chunk_events: chunks,
-                    whole_track: !settings.audio_chunking,
-                    action_logs: actions,
-                    history_id: None,
-                    transcription_error: None,
+                    ..base_diagnostic_log(&pipeline_logger_arc, &settings, &vad_res, duration_sec, raw_samples.len(), &session_audio, pipeline_start.elapsed().as_millis() as u64)
                 };
+                empty_log.action_logs.push("[RESULT] Audio was blank or below confidence threshold".to_string());
                 perf.set_outcome("empty");
                 pipeline_logger_arc.add_log(empty_log.clone(), &data_dir);
                 let _ = app_handle.emit("transcription-diagnostic-log", &empty_log);
@@ -2483,26 +2559,11 @@ impl AppController {
                 return;
             }
 
-            if is_cancelled() {
-                perf.set_outcome("cancelled");
-                log_stage_event(&data_dir, "CANCELLED", "Aborted before language detection / translation: cancelled by user");
-                return;
-            }
+            // The language to act on, decided on the raw text: cleanup depends on it too.
+            let detected_effective = crate::translate::effective_language(&detected_lang, &raw_text, &settings.source_lang);
 
             // Step 3.5: LLM-friendly post-processing (wraps text_normalizer)
-            let post_config = crate::post_processor::PostProcessorConfig {
-                normalization: crate::text_normalizer::NormalizationOptions {
-                    enabled: settings.text_normalization,
-                    remove_fillers: settings.remove_filler_words,
-                    convert_numbers: settings.convert_numbers,
-                    remove_stutters: settings.remove_stutters,
-                },
-                apply_self_corrections: settings.apply_self_corrections,
-                remove_noise_markers: settings.remove_noise_markers,
-                collapse_redundancy: settings.collapse_redundancy,
-                annotate_ambiguity: settings.annotate_ambiguity,
-                normalize_structured_values: settings.normalize_structured_values,
-            };
+            let post_config = crate::post_processor::PostProcessorConfig::from_settings(&settings, detected_effective == "english");
             let post_result = crate::post_processor::post_process(&raw_text, post_config);
             let normalized_source_text = if !post_result.clean_text.is_empty() {
                 post_result.clean_text.clone()
@@ -2514,16 +2575,7 @@ impl AppController {
                 log_stage_event(
                     &data_dir,
                     "POST_PROCESSOR",
-                    &format!(
-                        "Post-processed transcript:\n  Raw: \"{}\"\n  Clean: \"{}\"{}",
-                        raw_text,
-                        normalized_source_text,
-                        if post_result.requires_clarification {
-                            format!("\n  ⚠ Uncertain spans: {:?}", post_result.uncertain_spans)
-                        } else {
-                            String::new()
-                        }
-                    ),
+                    &format!("Post-processed transcript:\n  Raw: \"{}\"\n  Clean: \"{}\"", raw_text, normalized_source_text),
                 );
             }
 
@@ -2544,30 +2596,10 @@ impl AppController {
                 normalized_source_text.clone()
             };
 
-            // Step 4: Language detection and instant skip check (0.0001s, 0 network calls)
-            // Reconcile Whisper's own LID (98 langs incl. uk) with text-based heuristic:
-            // - Whisper is authoritative when it returns a non-auto language
-            // - Fall back to detect_text_language only when Whisper says auto/unknown
-            let whisper_detected = normalize_lang(&detected_lang);
-            let text_detected = crate::translate::detect_text_language(&normalized_source_text);
-            let detected_effective = if whisper_detected == "unknown" || whisper_detected == "auto" {
-                text_detected.clone()
-            } else if (whisper_detected == "russian" || whisper_detected == "ukrainian")
-                && text_detected != "unknown"
-                && text_detected != whisper_detected
-            {
-                // Ukrainian is the most common confusion: preserve text signal on uk/ru disagreement
-                // Prefer the text heuristic when cyrillic script + glyph check contradicts Whisper.
-                if text_detected == "ukrainian" || text_detected == "russian" {
-                    crate::translate::detect_text_language(&normalized_source_text)
-                } else {
-                    whisper_detected.clone()
-                }
-            } else {
-                whisper_detected.clone()
-            };
+            // Step 4: Instant skip check (0.0001s, 0 network calls)
             // Keep detected_lang as the canonical value for logs/history (what Whisper reported)
             // but use detected_effective for skip/translate decisions
+            let text_detected = crate::translate::detect_text_language(&raw_text);
             log_stage_event(&data_dir, "LANG_DETECT", &format!("Whisper='{}' text='{}' → effective='{}'", detected_lang, text_detected, detected_effective));
             // Post-processing, the empty/silence checks and language detection.
             perf.lap("post_process");
@@ -2722,7 +2754,7 @@ impl AppController {
                 );
 
                 let (translated, _, _, _) = {
-                    let mut tr = transcriber_arc.lock().unwrap();
+                    let mut tr = lock_model(&transcriber_arc);
                     match tr.transcribe(&vad_res.samples, &vad_res.ranges(settings.audio_chunking), &whisper_model_path, true) {
                         Ok(res) => res,
                         Err(e) => {
@@ -2899,12 +2931,7 @@ impl AppController {
             perf.lap("finalize");
             perf.finish(if translation_failed { "translation_failed" } else { "ok" });
 
-            let (chunks, mut actions) = chunk_diagnostics(
-                    settings.audio_chunking,
-                    duration_sec,
-                    &vad_res,
-                    raw_samples.len(),
-            );
+            let mut actions = Vec::new();
             actions.push(format!("[MODEL] Transcribed with {} in {} ms ({:.1}x real-time)", settings.model_name, whisper_inference_ms, speed_factor));
             if skip_translation {
                 actions.push(format!("[TRANSLATION] Skipped ({})", skip_reason));
@@ -2933,17 +2960,8 @@ impl AppController {
             actions.push(format!("[COMPLETE] Total pipeline finished in {} ms", total_pipeline_ms));
 
             // Step 9: Diagnostic Logging (stdout report, file write, in-memory ring buffer, Tauri event)
+            let base = base_diagnostic_log(&pipeline_logger_arc, &settings, &vad_res, duration_sec, raw_samples.len(), &session_audio, total_pipeline_ms);
             let log_entry = TranscriptionDiagnosticLog {
-                id: pipeline_logger_arc.next_id(),
-                timestamp: current_timestamp(),
-                audio_duration_sec: duration_sec,
-                audio_samples_count: raw_samples.len(),
-                vad_trim_ms: vad_res.duration_ms,
-                vad_original_sec: vad_res.original_duration_sec,
-                vad_trimmed_sec: vad_res.trimmed_duration_sec,
-                vad_silence_removed_sec: vad_res.silence_removed_sec,
-                model_name: settings.model_name.clone(),
-                gpu_metal_active: Transcriber::is_metal_supported(),
                 threads_count: thread_count,
                 whisper_inference_ms,
                 whisper_speed_factor: speed_factor,
@@ -2962,16 +2980,11 @@ impl AppController {
                 spoken_text,
                 clipboard_paste_ms: paste_ms,
                 history_save_ms: history_ms,
-                total_pipeline_ms,
-                audio_filename: session_audio.clone(),
-                vad_audio_filename: Some("latest_vad_trimmed.wav".to_string()),
                 whisper_raw_output: Some(whisper_raw_output),
                 segments_count,
-                chunk_events: chunks,
-                whole_track: !settings.audio_chunking,
-                action_logs: actions,
+                action_logs: base.action_logs.iter().cloned().chain(actions).collect(),
                 history_id: (history_id > 0).then_some(history_id),
-                transcription_error: None,
+                ..base
             };
 
             pipeline_logger_arc.add_log(log_entry.clone(), &get_data_dir());

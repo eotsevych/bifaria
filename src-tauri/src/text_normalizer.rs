@@ -7,6 +7,8 @@ pub struct NormalizationOptions {
     pub remove_fillers: bool,
     pub convert_numbers: bool,
     pub remove_stutters: bool,
+    /// The text is English: "um" and "er" are real words in German, Portuguese and others.
+    pub english: bool,
 }
 
 impl Default for NormalizationOptions {
@@ -16,6 +18,7 @@ impl Default for NormalizationOptions {
             remove_fillers: true,
             convert_numbers: true,
             remove_stutters: true,
+            english: true,
         }
     }
 }
@@ -37,10 +40,11 @@ pub fn normalize_transcript_with_options(input: &str, opts: NormalizationOptions
 
     // Step 1: Tokenize and conditionally remove filler words
     let tokens = tokenize(trimmed);
-    let mut filtered_tokens = Vec::new();
+    let mut filtered_tokens: Vec<WordToken> = Vec::new();
 
     for token in tokens {
-        if opts.remove_fillers && is_filler(&token) {
+        let after_number = filtered_tokens.last().is_some_and(|t| is_number(&t.cleaned));
+        if opts.remove_fillers && is_filler(&token, opts.english, after_number) {
             continue;
         }
         filtered_tokens.push(token);
@@ -82,11 +86,19 @@ struct WordToken {
     leading_punct: Option<char>,
 }
 
-fn is_filler(token: &WordToken) -> bool {
-    matches!(
-        token.cleaned.as_str(),
-        "uh" | "um" | "ah" | "er" | "erm" | "hmm" | "mhm" | "mm" | "mmm"
-    )
+fn is_filler(token: &WordToken, english: bool, after_number: bool) -> bool {
+    match token.cleaned.as_str() {
+        "um" | "er" => english,
+        "mm" => !after_number, // "5 mm" is a measure
+        word => matches!(word, "uh" | "ah" | "erm" | "hmm" | "mhm" | "mmm"),
+    }
+}
+
+/// Digits or an English number word.
+fn is_number(word: &str) -> bool {
+    let digits = word.starts_with(|c: char| c.is_ascii_digit())
+        && word.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',');
+    digits || small_number(word).is_some() || matches!(word, "hundred" | "thousand" | "million" | "billion")
 }
 
 fn tokenize(text: &str) -> Vec<WordToken> {
@@ -132,7 +144,9 @@ fn deduplicate_stutters(tokens: &[WordToken]) -> Vec<WordToken> {
     let mut out: Vec<WordToken> = Vec::with_capacity(tokens.len());
     for token in tokens {
         if let Some(prev) = out.last_mut() {
+            // Repeated numbers are dictated on purpose ("4 4 7 7").
             if !prev.cleaned.is_empty()
+                && !is_number(&prev.cleaned)
                 && prev.cleaned == token.cleaned
                 && prev.trailing_punct.is_none()
             {
@@ -183,6 +197,10 @@ fn deduplicate_phrases(tokens: &[WordToken]) -> Vec<WordToken> {
                             break;
                         }
                     }
+                }
+
+                if is_repeat && out[i..i + phrase_len].iter().all(|t| is_number(&t.cleaned)) {
+                    is_repeat = false;
                 }
 
                 if is_repeat {
@@ -384,12 +402,17 @@ fn format_sentences(tokens: &[WordToken]) -> String {
     let trimmed = result.trim();
     if !trimmed.is_empty() {
         let last_ch = trimmed.chars().last().unwrap_or(' ');
-        if !matches!(last_ch, '.' | '?' | '!' | ':' | ';') {
+        if !ends_with_punctuation(last_ch) {
             result.push('.');
         }
     }
 
     result
+}
+
+/// Whether `c` already ends a sentence, so no "." is added after it.
+pub(crate) fn ends_with_punctuation(c: char) -> bool {
+    matches!(c, '.' | '?' | '!' | ':' | ';' | '。' | '！' | '？' | '؟' | '۔' | '।' | '…')
 }
 
 fn capitalize_word(w: &str) -> String {
@@ -461,6 +484,7 @@ mod tests {
             remove_fillers: false,
             convert_numbers: false,
             remove_stutters: false,
+            english: true,
         };
         let raw = normalize_transcript_with_options(input, opts);
         assert_eq!(raw, input);
@@ -474,6 +498,7 @@ mod tests {
             remove_fillers: false,
             convert_numbers: true,
             remove_stutters: true,
+            english: true,
         };
         let res = normalize_transcript_with_options(input, opts);
         assert!(res.contains("15"));

@@ -172,56 +172,45 @@ pub async fn download_custom_model(app_handle: AppHandle, url: String, file_name
 
     let total_size = resp.content_length().unwrap_or(0);
 
-    let _ = app_handle.emit(
-        "assistant-state-changed",
-        serde_json::json!({
-            "state": "transcribing",
-            "title": "Downloading custom model…",
-            "subtitle": format!("Downloading {} (0%)", filename)
-        }),
-    );
-
     let mut file = fs::File::create(&temp_path).map_err(|e| format!("Failed to create temp file: {}", e))?;
     let mut downloaded: u64 = 0;
     let mut last_pct: u32 = 0;
     let mut stream = resp.bytes_stream();
     use futures_util::StreamExt;
 
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|e| format!("Chunk error: {}", e))?;
-        file.write_all(&chunk).map_err(|e| format!("Write error: {}", e))?;
-        downloaded += chunk.len() as u64;
-        let pct = if total_size > 0 {
-            (downloaded as f64 / total_size as f64 * 100.0) as u32
-        } else {
-            0
-        };
-        // Emit at most every 1%
-        if pct != last_pct || downloaded == total_size {
-            last_pct = pct;
-            let _ = app_handle.emit(
-                DOWNLOAD_PROGRESS_EVENT,
-                serde_json::json!({
-                    "status": "downloading",
-                    "model": filename,
-                    "percent": pct.min(99),
-                    "downloaded_bytes": downloaded,
-                    "total_bytes": total_size
-                }),
-            );
-            let _ = app_handle.emit(
-                "assistant-state-changed",
-                serde_json::json!({
-                    "state": "transcribing",
-                    "title": "Downloading custom model…",
-                    "subtitle": format!("Downloading {} ({}%)", filename, pct.min(99))
-                }),
-            );
+    let streamed: Result<(), String> = async {
+        while let Some(chunk_res) = stream.next().await {
+            let chunk = chunk_res.map_err(|e| format!("Chunk error: {}", e))?;
+            file.write_all(&chunk).map_err(|e| format!("Write error: {}", e))?;
+            downloaded += chunk.len() as u64;
+            let pct = if total_size > 0 {
+                (downloaded as f64 / total_size as f64 * 100.0) as u32
+            } else {
+                0
+            };
+            // Emit at most every 1%
+            if pct != last_pct || downloaded == total_size {
+                last_pct = pct;
+                let _ = app_handle.emit(
+                    DOWNLOAD_PROGRESS_EVENT,
+                    serde_json::json!({
+                        "status": "downloading",
+                        "model": filename,
+                        "percent": pct.min(99),
+                        "downloaded_bytes": downloaded,
+                        "total_bytes": total_size
+                    }),
+                );
+            }
         }
+        file.flush().map_err(|e| e.to_string())
     }
-
-    file.flush().map_err(|e| e.to_string())?;
+    .await;
     drop(file);
+    if let Err(e) = streamed {
+        let _ = fs::remove_file(&temp_path);
+        return Err(e);
+    }
 
     // Basic validation: must be non-empty and ideally > 1k
     let meta = fs::metadata(&temp_path).map_err(|e| format!("Temp file missing: {}", e))?;
@@ -246,16 +235,6 @@ pub async fn download_custom_model(app_handle: AppHandle, url: String, file_name
             "percent": 100,
             "downloaded_bytes": downloaded,
             "total_bytes": if total_size > 0 { total_size } else { downloaded }
-        }),
-    );
-
-    // Also emit complete for generic refresh
-    let _ = app_handle.emit(
-        "assistant-state-changed",
-        serde_json::json!({
-            "state": "idle",
-            "title": "Ready",
-            "subtitle": null
         }),
     );
 

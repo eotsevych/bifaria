@@ -91,7 +91,6 @@ export default function AudioLabTab({
   const [selfCorr, setSelfCorr] = useState(!!settings.apply_self_corrections);
   const [noiseMarkers, setNoiseMarkers] = useState(!!settings.remove_noise_markers);
   const [collapse, setCollapse] = useState(!!settings.collapse_redundancy);
-  const [ambiguity, setAmbiguity] = useState(!!settings.annotate_ambiguity);
   const [structured, setStructured] = useState(!!settings.normalize_structured_values);
   const [noiseReduction, setNoiseReduction] = useState<NoiseReduction>(
     settings.noise_reduction ?? "off",
@@ -187,7 +186,6 @@ export default function AudioLabTab({
     setSelfCorr(!!settings.apply_self_corrections);
     setNoiseMarkers(!!settings.remove_noise_markers);
     setCollapse(!!settings.collapse_redundancy);
-    setAmbiguity(!!settings.annotate_ambiguity);
     setStructured(!!settings.normalize_structured_values);
     setModel((prev) => settings.model_name || prev);
   }, [settings]);
@@ -250,7 +248,6 @@ export default function AudioLabTab({
         apply_self_corrections: selfCorr,
         remove_noise_markers: noiseMarkers,
         collapse_redundancy: collapse,
-        annotate_ambiguity: ambiguity,
         normalize_structured_values: structured,
         noise_reduction: noiseReduction,
         chunking: !!settings.audio_chunking,
@@ -490,7 +487,6 @@ export default function AudioLabTab({
             "s",
         },
         { label: "Segments", value: String(result.segments.length) },
-        { label: "Needs review", value: result.requires_clarification ? "Yes" : "No" },
       ]
     : [];
 
@@ -705,9 +701,6 @@ export default function AudioLabTab({
         <Row label="Collapse redundancy" hint="merge immediate duplicate phrase" t={t}>
           <Toggle value={collapse} onChange={setCollapse} accent={t.accent} />
         </Row>
-        <Row label="Annotate ambiguity" hint="[?]" t={t}>
-          <Toggle value={ambiguity} onChange={setAmbiguity} accent={t.accent} />
-        </Row>
         <Row label="Structured values" hint="dates, currencies, %" t={t} last>
           <Toggle value={structured} onChange={setStructured} accent={t.accent} />
         </Row>
@@ -882,37 +875,6 @@ export default function AudioLabTab({
               >
                 {result.clean_text || "(post blanked it)"}
               </p>
-              {(result.uncertain_spans?.length ?? 0) > 0 && (
-                <div
-                  style={{
-                    marginTop: 10,
-                    padding: 8,
-                    borderRadius: 6,
-                    background: t.warnColor + "14",
-                    border: "1px solid " + t.warnColor + "33",
-                  }}
-                >
-                  <p
-                    style={{ fontSize: 11, color: t.warnColor, margin: "0 0 4px", fontWeight: 600 }}
-                  >
-                    \u26a0 Uncertain spans
-                  </p>
-                  {result.uncertain_spans.map((u: string, i: number) => (
-                    <p
-                      key={i}
-                      style={{
-                        fontSize: 11,
-                        color: t.warnColor,
-                        margin: "2px 0",
-                        fontFamily: "JetBrains Mono, monospace",
-                        ...SELECTABLE,
-                      }}
-                    >
-                      · {u}
-                    </p>
-                  ))}
-                </div>
-              )}
               <p
                 style={{
                   fontSize: 11,

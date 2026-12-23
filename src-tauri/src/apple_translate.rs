@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
-use crate::translate::{format_lang_name, normalize_lang};
+use crate::translate::{find_language, format_lang_name, normalize_lang};
 
 /// `translation_provider` value for this provider.
 pub const PROVIDER: &str = "Apple";
@@ -46,31 +46,10 @@ pub fn to_bcp47(lang: &str) -> Option<String> {
     let norm = normalize_lang(lang);
     let code = match norm.as_str() {
         "" | "auto" | "unknown" | "none" => return None,
-        "english" => "en",
-        "ukrainian" => "uk",
-        "russian" => "ru",
-        "german" => "de",
-        "spanish" => "es",
-        "french" => "fr",
-        "polish" => "pl",
-        "japanese" => "ja",
-        "italian" => "it",
-        "chinese" | "zh" => "zh-Hans",
-        "portuguese" => "pt",
-        "korean" => "ko",
-        "dutch" => "nl",
-        "turkish" => "tr",
-        "arabic" => "ar",
-        "hindi" => "hi",
-        "thai" => "th",
-        "vietnamese" => "vi",
-        "indonesian" => "id",
-        "swedish" => "sv",
-        "danish" => "da",
-        "finnish" => "fi",
-        "hebrew" => "he",
-        "malay" => "ms",
+        // Apple names the script for Chinese and Bokmål for Norwegian.
+        "chinese" => "zh-Hans",
         "norwegian" => "nb",
+        other if find_language(other).is_some() => find_language(other)?.0,
         other => {
             // Already a code: "ko", "pt-BR", "zh-Hant".
             let mut parts = other.split('-');

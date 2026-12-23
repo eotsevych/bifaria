@@ -86,8 +86,6 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub collapse_redundancy: bool,
     #[serde(default = "default_true")]
-    pub annotate_ambiguity: bool,
-    #[serde(default = "default_true")]
     pub normalize_structured_values: bool,
     /// "Apple" (Apple's on-device Translation, macOS 26+), "Offline", "LLM" or "Apple Intelligence".
     /// "Custom API" is hidden from the settings; a saved one keeps working.
@@ -284,7 +282,6 @@ impl Default for AppSettings {
             apply_self_corrections: false,
             remove_noise_markers: true,
             collapse_redundancy: false,
-            annotate_ambiguity: false,
             normalize_structured_values: true,
             translation_provider: default_translation_provider(),
             apple_fallback_provider: String::new(),
@@ -326,6 +323,11 @@ pub fn get_config_dir() -> PathBuf {
 
 fn default_noise_reduction() -> String {
     "off".to_string()
+}
+
+/// Whether this storage mode keeps recordings.
+pub fn saves_audio(storage_mode: &str) -> bool {
+    matches!(storage_mode, "text_audio" | "text_and_audio")
 }
 
 /// The "Don't save" storage mode: nothing about a dictation is written to disk.
@@ -618,5 +620,12 @@ mod tests {
         assert!(!dir.join("settings.json.tmp").exists());
         assert_eq!(AppSettings::load_from(&path).target_lang, "German");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_with_a_removed_option_still_load() {
+        let mut json = serde_json::to_value(AppSettings::default()).unwrap();
+        json["annotate_ambiguity"] = true.into();
+        assert!(serde_json::from_value::<AppSettings>(json).is_ok());
     }
 }

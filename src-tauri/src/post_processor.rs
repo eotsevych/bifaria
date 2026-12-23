@@ -3,7 +3,6 @@
 //! Wraps the existing `text_normalizer` and adds:
 //! - Self-correction and false-start detection
 //! - Semantic deduplication (repeated statements with same intent)
-//! - Ambiguity annotation for consequential values
 //! - Structured value normalization (dates, times, currencies, etc.)
 //! - Safety guards for negation, conditions, and uncertainty
 //! - ASR noise/silence marker removal
@@ -11,6 +10,9 @@
 //! The pipeline is deterministic. It does not call an LLM.
 //! Processing is idempotent: clean text in → same clean text out.
 
+use std::sync::OnceLock;
+
+use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
 use crate::text_normalizer::{self, NormalizationOptions};
@@ -23,11 +25,6 @@ pub struct PostProcessedTranscript {
     pub raw_text: String,
     /// Normalized text, ready for downstream LLM consumption.
     pub clean_text: String,
-    /// Spans where the value is ambiguous or low-confidence.
-    /// Each entry is a human-readable note about what is unclear.
-    pub uncertain_spans: Vec<String>,
-    /// True when the transcript needs human review before action.
-    pub requires_clarification: bool,
 }
 
 /// Configuration for the post-processing pipeline.
@@ -42,8 +39,6 @@ pub struct PostProcessorConfig {
     pub remove_noise_markers: bool,
     /// Collapse semantically duplicate statements.
     pub collapse_redundancy: bool,
-    /// Annotate ambiguous consequential values instead of guessing.
-    pub annotate_ambiguity: bool,
     /// Normalize structured values (dates, times, currencies, etc.).
     pub normalize_structured_values: bool,
 }
@@ -55,8 +50,26 @@ impl Default for PostProcessorConfig {
             apply_self_corrections: true,
             remove_noise_markers: true,
             collapse_redundancy: true,
-            annotate_ambiguity: true,
             normalize_structured_values: true,
+        }
+    }
+}
+
+impl PostProcessorConfig {
+    /// What Settings asks for, for text that is or isn't English.
+    pub fn from_settings(settings: &crate::settings::AppSettings, english: bool) -> Self {
+        Self {
+            normalization: NormalizationOptions {
+                enabled: settings.text_normalization,
+                remove_fillers: settings.remove_filler_words,
+                convert_numbers: settings.convert_numbers,
+                remove_stutters: settings.remove_stutters,
+                english,
+            },
+            apply_self_corrections: settings.apply_self_corrections,
+            remove_noise_markers: settings.remove_noise_markers,
+            collapse_redundancy: settings.collapse_redundancy,
+            normalize_structured_values: settings.normalize_structured_values,
         }
     }
 }
@@ -66,43 +79,23 @@ impl Default for PostProcessorConfig {
 pub fn post_process(raw_text: &str, config: PostProcessorConfig) -> PostProcessedTranscript {
     let trimmed = raw_text.trim();
     if trimmed.is_empty() {
-        return PostProcessedTranscript {
-            raw_text: String::new(),
-            clean_text: String::new(),
-            uncertain_spans: Vec::new(),
-            requires_clarification: false,
-        };
+        return PostProcessedTranscript { raw_text: String::new(), clean_text: String::new() };
     }
 
     // Preserve paragraph boundaries if input contains double newlines.
     if trimmed.contains("\n\n") {
-        let mut clean_paras = Vec::new();
-        let mut all_uncertain = Vec::new();
-
-        for para in trimmed.split("\n\n") {
-            let res = post_process_single_paragraph(para, config);
-            if !res.clean_text.is_empty() {
-                clean_paras.push(res.clean_text);
-            }
-            all_uncertain.extend(res.uncertain_spans);
-        }
-
-        let requires_clarification = !all_uncertain.is_empty();
-        return PostProcessedTranscript {
-            raw_text: raw_text.to_string(),
-            clean_text: clean_paras.join("\n\n"),
-            uncertain_spans: all_uncertain,
-            requires_clarification,
-        };
+        let clean_paras: Vec<String> = trimmed
+            .split("\n\n")
+            .map(|para| post_process_single_paragraph(para, config).clean_text)
+            .filter(|clean| !clean.is_empty())
+            .collect();
+        return PostProcessedTranscript { raw_text: raw_text.to_string(), clean_text: clean_paras.join("\n\n") };
     }
 
     post_process_single_paragraph(trimmed, config)
 }
 
 fn post_process_single_paragraph(trimmed: &str, config: PostProcessorConfig) -> PostProcessedTranscript {
-    // Track uncertain spans found during processing.
-    let mut uncertain_spans: Vec<String> = Vec::new();
-
     // Step 1: Remove ASR noise markers before any other processing.
     let denoised = if config.remove_noise_markers {
         remove_noise_markers(trimmed)
@@ -111,12 +104,7 @@ fn post_process_single_paragraph(trimmed: &str, config: PostProcessorConfig) -> 
     };
 
     if denoised.trim().is_empty() {
-        return PostProcessedTranscript {
-            raw_text: trimmed.to_string(),
-            clean_text: String::new(),
-            uncertain_spans: Vec::new(),
-            requires_clarification: false,
-        };
+        return PostProcessedTranscript { raw_text: trimmed.to_string(), clean_text: String::new() };
     }
 
     // Step 2: Detect and apply self-corrections / false starts.
@@ -126,12 +114,6 @@ fn post_process_single_paragraph(trimmed: &str, config: PostProcessorConfig) -> 
         denoised.clone()
     };
 
-    // Step 3: Detect ambiguous consequential values BEFORE normalization
-    // so we can annotate them. Do this on the corrected text.
-    if config.annotate_ambiguity {
-        detect_ambiguous_values(&corrected, &mut uncertain_spans);
-    }
-
     // Step 4: Run the existing normalizer (fillers, stutters, numbers, formatting).
     let normalized = text_normalizer::normalize_transcript_with_options(
         &corrected,
@@ -140,7 +122,7 @@ fn post_process_single_paragraph(trimmed: &str, config: PostProcessorConfig) -> 
 
     // Step 5: Normalize structured values beyond what the base normalizer handles.
     let structured = if config.normalize_structured_values {
-        normalize_structured_values(&normalized)
+        normalize_structured_values(&normalized, config.normalization.english)
     } else {
         normalized
     };
@@ -155,14 +137,7 @@ fn post_process_single_paragraph(trimmed: &str, config: PostProcessorConfig) -> 
     // Step 7: Final cleanup — normalize whitespace, trim.
     let clean = final_cleanup(&deduped);
 
-    let requires_clarification = !uncertain_spans.is_empty();
-
-    PostProcessedTranscript {
-        raw_text: trimmed.to_string(),
-        clean_text: clean,
-        uncertain_spans,
-        requires_clarification,
-    }
+    PostProcessedTranscript { raw_text: trimmed.to_string(), clean_text: clean }
 }
 
 /// Convenience function with default config.
@@ -460,116 +435,6 @@ fn split_into_sentences(text: &str) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// Step 3: Ambiguity detection
-// ---------------------------------------------------------------------------
-
-/// Detects ambiguous consequential values in the text.
-///
-/// Looks for patterns like "fifteen or fifty", "Monday or Tuesday",
-/// and other signals of uncertainty around critical values
-/// (money, dates, quantities, account numbers).
-fn detect_ambiguous_values(text: &str, uncertain_spans: &mut Vec<String>) {
-    let lower = text.to_lowercase();
-
-    // Pattern: "X or Y" with numbers that are consequential
-    detect_numeric_or_patterns(&lower, uncertain_spans);
-
-    // Pattern: explicit hedging around destructive commands
-    detect_destructive_ambiguity(&lower, uncertain_spans);
-}
-
-/// Finds "number_A or number_B" patterns that suggest the speaker
-/// is uncertain about a consequential value.
-fn detect_numeric_or_patterns(lower: &str, uncertain_spans: &mut Vec<String>) {
-    // Match patterns like "fifteen or fifty", "100 or 1000", "5 or 50"
-    let words: Vec<&str> = lower.split_whitespace().collect();
-
-    for i in 0..words.len().saturating_sub(2) {
-        if words[i + 1] == "or" {
-            let a = words[i].trim_matches(|c: char| !c.is_alphanumeric());
-            let b = words[i + 2].trim_matches(|c: char| !c.is_alphanumeric());
-
-            let a_is_num = is_number_word(a) || a.parse::<f64>().is_ok();
-            let b_is_num = is_number_word(b) || b.parse::<f64>().is_ok();
-
-            if a_is_num && b_is_num {
-                // Check context: is this about money, quantities, or similar?
-                let context = get_surrounding_context(&words, i, 3);
-                if is_consequential_context(&context) {
-                    uncertain_spans.push(format!(
-                        "Ambiguous value: '{}' or '{}' — context: {}",
-                        a, b, context
-                    ));
-                }
-            }
-        }
-    }
-}
-
-/// Checks if a word is a spoken number word.
-fn is_number_word(word: &str) -> bool {
-    matches!(
-        word,
-        "zero" | "one" | "two" | "three" | "four" | "five" | "six"
-        | "seven" | "eight" | "nine" | "ten" | "eleven" | "twelve"
-        | "thirteen" | "fourteen" | "fifteen" | "sixteen" | "seventeen"
-        | "eighteen" | "nineteen" | "twenty" | "thirty" | "forty"
-        | "fifty" | "sixty" | "seventy" | "eighty" | "ninety"
-        | "hundred" | "thousand" | "million" | "billion"
-        | "first" | "second" | "third" | "fourth" | "fifth"
-    )
-}
-
-/// Gets surrounding words as context string.
-fn get_surrounding_context(words: &[&str], center: usize, radius: usize) -> String {
-    let start = center.saturating_sub(radius);
-    let end = (center + radius + 3).min(words.len());
-    words[start..end].join(" ")
-}
-
-/// Returns true if the surrounding context suggests a consequential value
-/// (money, quantities, account numbers, dates, medical values).
-fn is_consequential_context(context: &str) -> bool {
-    let indicators = [
-        "dollar", "dollars", "$", "euro", "euros", "€", "pound", "pounds",
-        "£", "yen", "¥", "transfer", "pay", "payment", "send", "wire",
-        "deposit", "withdraw", "account", "invoice", "order", "quantity",
-        "mg", "ml", "dose", "dosage", "units", "cc", "percent", "%",
-        "thousand", "million", "billion", "hundred",
-    ];
-
-    for ind in &indicators {
-        if context.contains(ind) {
-            return true;
-        }
-    }
-
-    // Any two numbers connected by "or" in a sentence with action verbs
-    // is potentially consequential — be safe.
-    true
-}
-
-/// Detects ambiguity around destructive or irreversible commands.
-fn detect_destructive_ambiguity(lower: &str, uncertain_spans: &mut Vec<String>) {
-    let destructive_verbs = ["delete", "remove", "cancel", "terminate", "drop", "destroy", "erase"];
-    let hedging_words = ["maybe", "possibly", "i think", "might", "could", "not sure"];
-
-    for verb in &destructive_verbs {
-        if lower.contains(verb) {
-            for hedge in &hedging_words {
-                if lower.contains(hedge) {
-                    uncertain_spans.push(format!(
-                        "Uncertain destructive action: '{}' used with hedging '{}'",
-                        verb, hedge
-                    ));
-                    return; // One annotation per destructive pattern is enough.
-                }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Step 5: Structured value normalization
 // ---------------------------------------------------------------------------
 
@@ -584,10 +449,10 @@ fn detect_destructive_ambiguity(lower: &str, uncertain_spans: &mut Vec<String>) 
 /// - Ticket IDs ("JIRA dash 123" → "JIRA-123")
 /// - File paths ("slash usr slash local slash bin" → "/usr/local/bin")
 /// - Domain technical identifiers ("localhost colon 3000" → "localhost:3000", "UTF dash 8" → "UTF-8")
-fn normalize_structured_values(text: &str) -> String {
+fn normalize_structured_values(text: &str, english: bool) -> String {
     let mut result = text.to_string();
 
-    result = normalize_time_expressions(&result);
+    result = normalize_time_expressions(&result, english);
     result = normalize_date_expressions(&result);
     result = normalize_percentage_expressions(&result);
     result = normalize_currency_expressions(&result);
@@ -601,96 +466,27 @@ fn normalize_structured_values(text: &str) -> String {
     result
 }
 
-/// Converts spoken time to formatted time.
-/// "three PM" → "3:00 PM", "at three" → "at 3:00"
-fn normalize_time_expressions(text: &str) -> String {
-    let mut result = text.to_string();
-
-    // Pattern: "NUMBER am/pm" or "NUMBER a.m./p.m."
-    let time_suffixes = [
-        (" am", " AM"), (" AM", " AM"),
-        (" pm", " PM"), (" PM", " PM"),
-        (" a.m.", " AM"), (" p.m.", " PM"),
-        (" A.M.", " AM"), (" P.M.", " PM"),
-    ];
-
-    for (suffix, normalized_suffix) in &time_suffixes {
-        // Find digit followed by suffix, add :00 if no minutes
-        let search = suffix.to_string();
-        let mut offset = 0;
-        while let Some(pos) = result[offset..].find(&search) {
-            let abs_pos = offset + pos;
-
-            // Check if preceded by a digit (possibly with :MM)
-            if abs_pos > 0 {
-                let before = &result[..abs_pos];
-                let before_trimmed = before.trim_end();
-
-                // Already has minutes like "3:30 PM" — just normalize the suffix
-                if before_trimmed.ends_with(|c: char| c.is_ascii_digit()) {
-                    let has_colon = before_trimmed.len() >= 3
-                        && before_trimmed.as_bytes()[before_trimmed.len() - 3] == b':';
-
-                    if !has_colon {
-                        // "3 PM" → "3:00 PM"
-                        // Find the start of the number
-                        let num_start = before_trimmed
-                            .rfind(|c: char| !c.is_ascii_digit())
-                            .map(|p| p + 1)
-                            .unwrap_or(0);
-
-                        let num_str = &before_trimmed[num_start..];
-                        // "4 30 PM" (spoken "four thirty PM") → "4:30 PM"
-                        if num_str.len() == 2 && num_str < "60" && before_trimmed[..num_start].ends_with(' ') {
-                            let head = &before_trimmed[..num_start - 1];
-                            let hour_start = head
-                                .rfind(|c: char| !c.is_ascii_digit())
-                                .map(|p| p + 1)
-                                .unwrap_or(0);
-                            if let Ok(hour @ 1..=12) = head[hour_start..].parse::<u32>() {
-                                let new_time = format!("{}:{}{}", hour, num_str, normalized_suffix);
-                                result = format!(
-                                    "{}{}{}",
-                                    &result[..hour_start],
-                                    new_time,
-                                    &result[abs_pos + suffix.len()..]
-                                );
-                                offset = hour_start + new_time.len();
-                                continue;
-                            }
-                        }
-                        if let Ok(hour) = num_str.parse::<u32>() {
-                            if (1..=12).contains(&hour) {
-                                let new_time = format!("{}:00{}", hour, normalized_suffix);
-                                result = format!(
-                                    "{}{}{}",
-                                    &result[..num_start],
-                                    new_time,
-                                    &result[abs_pos + suffix.len()..]
-                                );
-                                offset = num_start + new_time.len();
-                                continue;
-                            }
-                        }
-                    } else {
-                        // Already "3:30 PM" — just normalize suffix casing
-                        result = format!(
-                            "{}{}{}",
-                            &result[..abs_pos],
-                            normalized_suffix,
-                            &result[abs_pos + suffix.len()..]
-                        );
-                        offset = abs_pos + normalized_suffix.len();
-                        continue;
-                    }
-                }
-            }
-
-            offset = abs_pos + suffix.len();
+/// "3 pm" → "3:00 PM", "4 30 pm" → "4:30 PM". A bare "am" only in English: it is a German word
+/// ("um 9 am Flughafen").
+fn normalize_time_expressions(text: &str, english: bool) -> String {
+    static TIME: OnceLock<Regex> = OnceLock::new();
+    let time = TIME.get_or_init(|| {
+        Regex::new(r"\b(\d{1,2})(?:[: ]([0-5]\d))? +(?:(am|pm|AM|PM)\b|([ap]\.m\.|[AP]\.M\.))").unwrap()
+    });
+    time.replace_all(text, |c: &Captures| {
+        let all = c[0].to_string();
+        let hour: u32 = c[1].parse().unwrap_or(0);
+        let suffix = c.get(3).or_else(|| c.get(4)).map_or("", |m| m.as_str());
+        // Not the tail of "3.30" or "1,200".
+        let mut before = text[..c.get(0).map_or(0, |m| m.start())].chars().rev();
+        let decimal = matches!(before.next(), Some('.' | ',' | ':')) && before.next().is_some_and(|p| p.is_ascii_digit());
+        if decimal || !(1..=12).contains(&hour) || (suffix.eq_ignore_ascii_case("am") && !english) {
+            return all;
         }
-    }
-
-    result
+        let half = if suffix.starts_with(['a', 'A']) { "AM" } else { "PM" };
+        format!("{}:{} {}", hour, c.get(2).map_or("00", |m| m.as_str()), half)
+    })
+    .into_owned()
 }
 
 /// "20 percent" → "20%"; "15 percentage", as people often say it, → "15%"
@@ -713,46 +509,20 @@ fn normalize_percentage_expressions(text: &str) -> String {
     if changed { words.join(" ") } else { text.to_string() }
 }
 
-/// "fifty dollars" → "$50", "twenty euros" → "€20"
+/// "50 dollars" → "$50", "3.50 euros" → "€3.50"
 fn normalize_currency_expressions(text: &str) -> String {
-    let mut result = text.to_string();
-
-    let currencies = [
-        ("dollars", "$"),
-        ("dollar", "$"),
-        ("euros", "€"),
-        ("euro", "€"),
-        ("pounds", "£"),
-        ("pound", "£"),
-    ];
-
-    for (word, symbol) in &currencies {
-        let pattern = format!(" {}", word);
-        while let Some(pos) = result.to_lowercase().find(&pattern) {
-            let before = &result[..pos];
-            let before_trimmed = before.trim_end();
-
-            if before_trimmed.ends_with(|c: char| c.is_ascii_digit()) {
-                let num_start = before_trimmed
-                    .rfind(|c: char| !c.is_ascii_digit() && c != ',')
-                    .map(|p| p + 1)
-                    .unwrap_or(0);
-
-                let num_str = &before_trimmed[num_start..];
-                let replacement = format!("{}{}", symbol, num_str);
-                result = format!(
-                    "{}{}{}",
-                    &result[..num_start],
-                    replacement,
-                    &result[pos + pattern.len()..]
-                );
-            } else {
-                break;
-            }
-        }
-    }
-
-    result
+    static MONEY: OnceLock<Regex> = OnceLock::new();
+    let money = MONEY.get_or_init(|| Regex::new(r"\b(\d+(?:[.,]\d+)*)\s+(?i:(dollar|euro|pound)s?)\b").unwrap());
+    money
+        .replace_all(text, |c: &Captures| {
+            let symbol = match c[2].to_lowercase().as_str() {
+                "dollar" => "$",
+                "euro" => "€",
+                _ => "£",
+            };
+            format!("{symbol}{}", &c[1])
+        })
+        .into_owned()
 }
 
 /// Normalizes spoken email patterns.
@@ -1165,92 +935,18 @@ fn normalize_technical_identifiers(text: &str) -> String {
 // Step 6: Semantic deduplication
 // ---------------------------------------------------------------------------
 
-/// Collapses semantically redundant consecutive statements.
-///
-/// Example: "Send it today. I need it sent today. Make sure it goes today."
-/// → "Priority: Send it today."
-///
-/// Only collapses when statements share the same core intent and no
-/// new conditions, constraints, or information is added.
+/// Drops a sentence that repeats the one before it, ignoring case, punctuation and spacing.
 fn collapse_redundant_statements(text: &str) -> String {
-    let sentences = split_into_sentences(text);
-
-    if sentences.len() <= 1 {
+    let words = |s: &str| {
+        s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+    };
+    let mut sentences = split_into_sentences(text);
+    let count = sentences.len();
+    sentences.dedup_by(|next, previous| !words(next).is_empty() && words(next) == words(previous));
+    if sentences.len() == count {
         return text.to_string();
     }
-
-    let mut result_sentences: Vec<String> = Vec::new();
-    let mut i = 0;
-
-    while i < sentences.len() {
-        let current = &sentences[i];
-
-        // Look ahead for duplicates of this sentence.
-        let mut dup_count = 0;
-        let mut j = i + 1;
-
-        while j < sentences.len() {
-            if are_semantically_similar(current, &sentences[j]) {
-                dup_count += 1;
-                j += 1;
-            } else {
-                break;
-            }
-        }
-
-        if dup_count >= 2 {
-            // Three or more similar statements → prefix with "Priority:"
-            result_sentences.push(format!("Priority: {}", current.trim()));
-        } else if dup_count == 1 {
-            // Two similar statements → keep just one, no prefix
-            result_sentences.push(current.trim().to_string());
-        } else {
-            result_sentences.push(current.trim().to_string());
-        }
-
-        i = j.max(i + 1);
-    }
-
-    result_sentences.join(" ")
-}
-
-/// Checks if two sentences are semantically similar.
-/// Uses a simple word-overlap heuristic. Not a full NLP comparison.
-///
-/// Two sentences are "similar" if they share ≥60% of significant words.
-fn are_semantically_similar(a: &str, b: &str) -> bool {
-    let a_words = extract_significant_words(a);
-    let b_words = extract_significant_words(b);
-
-    if a_words.is_empty() || b_words.is_empty() {
-        return false;
-    }
-
-    let mut overlap = 0;
-    for word in &a_words {
-        if b_words.contains(word) {
-            overlap += 1;
-        }
-    }
-
-    let max_len = a_words.len().max(b_words.len());
-    let similarity = overlap as f32 / max_len as f32;
-
-    similarity >= 0.6
-}
-
-/// Extracts significant words (removes stop words and punctuation).
-fn extract_significant_words(text: &str) -> Vec<String> {
-    let stop_words = [
-        "a", "an", "the", "it", "is", "i", "to", "be", "do", "of",
-        "in", "that", "this", "for", "on", "with", "as", "at", "by",
-        "we", "you", "he", "she", "they", "me", "us", "my", "your",
-    ];
-
-    text.split_whitespace()
-        .map(|w| w.to_lowercase().replace(|c: char| !c.is_alphanumeric(), ""))
-        .filter(|w| !w.is_empty() && !stop_words.contains(&w.as_str()))
-        .collect()
+    sentences.join(" ")
 }
 
 // ---------------------------------------------------------------------------
@@ -1274,7 +970,7 @@ fn final_cleanup(text: &str) -> String {
     // Ensure the text ends with punctuation (the base normalizer does this too,
     // but corrections or dedup might have broken it).
     let last_ch = clean.chars().last().unwrap_or(' ');
-    if !matches!(last_ch, '.' | '?' | '!' | ':' | ';') {
+    if !text_normalizer::ends_with_punctuation(last_ch) {
         clean.push('.');
     }
 
@@ -1494,17 +1190,13 @@ mod tests {
     // ── 11. Repetition used as emphasis ──
     #[test]
     fn test_repetition_emphasis_separate_sentences() {
-        // Three sentences with high word overlap = detected as redundant, collapsed.
+        // Identical sentences are merged.
         let result = post_process_default(
             "Send the report today. Send the report today. Send the report today."
         );
         assert!(result.clean_text.contains("today"));
-        // Three identical sentences → collapsed with "Priority:" prefix.
-        assert!(
-            result.clean_text.contains("Priority:"),
-            "Expected 'Priority:' prefix for triple emphasis, got: {}",
-            result.clean_text
-        );
+        // Three identical sentences → one, with nothing added.
+        assert_eq!(result.clean_text, "Send the report today.");
     }
 
     #[test]
@@ -1567,43 +1259,12 @@ mod tests {
         );
     }
 
-    // ── 14. Ambiguous consequential values ──
-    #[test]
-    fn test_ambiguous_transfer_amount() {
-        let result = post_process_default(
-            "Transfer fifteen or fifty thousand dollars"
-        );
-        // Must NOT silently pick one amount. Must flag ambiguity.
-        assert!(
-            result.requires_clarification,
-            "Should require clarification for ambiguous amount"
-        );
-        assert!(
-            !result.uncertain_spans.is_empty(),
-            "Should have uncertain spans"
-        );
-    }
-
-    #[test]
-    fn test_ambiguous_destructive_with_hedge() {
-        let result = post_process_default(
-            "I think maybe we should delete the account"
-        );
-        // Hedging + destructive verb = requires clarification.
-        assert!(
-            result.requires_clarification,
-            "Should require clarification for hedged destructive action"
-        );
-    }
-
     // ── 15. Empty input ──
     #[test]
     fn test_empty_input() {
         let result = post_process_default("");
         assert_eq!(result.clean_text, "");
         assert_eq!(result.raw_text, "");
-        assert!(!result.requires_clarification);
-        assert!(result.uncertain_spans.is_empty());
     }
 
     #[test]
@@ -1702,11 +1363,11 @@ mod tests {
                 remove_fillers: false,
                 convert_numbers: false,
                 remove_stutters: false,
+                english: true,
             },
             apply_self_corrections: false,
             remove_noise_markers: false,
             collapse_redundancy: false,
-            annotate_ambiguity: false,
             normalize_structured_values: false,
         };
 
@@ -1791,5 +1452,67 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert!(parts[0].contains("paragraph with details"));
         assert!(parts[1].contains("paragraph with more info"));
+    }
+
+    /// Cleanup as dictation runs it: the language decided from the raw text.
+    fn dictated(text: &str, settings: &crate::settings::AppSettings) -> String {
+        let english = crate::translate::effective_language("auto", text, "Auto") == "english";
+        post_process(text, PostProcessorConfig::from_settings(settings, english)).clean_text
+    }
+
+    #[test]
+    fn default_cleanup_keeps_the_users_words() {
+        let settings = crate::settings::AppSettings::default();
+        for text in [
+            "Ich denke, er ist krank.",
+            "Er kommt um acht Uhr nach Hause, um zu essen.",
+            "Det er en god idé.",
+            "Eu tenho um carro e um filho.",
+            "Er is een probleem met de server.",
+            "The gap is 5 mm wide.",
+            "I have 3 amazing ideas.",
+            "We need 10 amps.",
+            "Wir treffen uns um 8 am Bahnhof.",
+            "Dial 1 1 2 now.",
+            "The code is 4 4 7 7.",
+            "Call 555 555 1234.",
+            "これはテストです。",
+            "你好，世界。",
+            "هل أنت بخير؟",
+        ] {
+            assert_eq!(dictated(text, &settings), text);
+        }
+        for (said, written) in [
+            ("Um, I think we should go.", "I think we should go."),
+            ("It costs 3.50 dollars.", "It costs $3.50."),
+            ("It costs 1,250.75 dollars.", "It costs $1,250.75."),
+            ("Many dollars, then 5 dollars, and 5 pounding drums.", "Many dollars, then $5, and 5 pounding drums."),
+            ("Meet at 3 pm.", "Meet at 3:00 PM."),
+            ("Meet at 4 30 pm today.", "Meet at 4:30 PM today."),
+            ("Meet at 3:30 pm today.", "Meet at 3:30 PM today."),
+            ("I wake at 7 am every day.", "I wake at 7:00 AM every day."),
+        ] {
+            assert_eq!(dictated(said, &settings), written);
+        }
+        assert_eq!(dictated("The code is four four seven seven.", &settings), "The code is four four seven seven.");
+    }
+
+    #[test]
+    fn ai_prompt_cleanup_merges_only_identical_sentences() {
+        // The "AI prompts" preset in src/lib/textStyles.ts.
+        let settings = crate::settings::AppSettings {
+            convert_numbers: true,
+            apply_self_corrections: true,
+            collapse_redundancy: true,
+            ..Default::default()
+        };
+        for text in [
+            "Buy milk today. Buy bread today.",
+            "Add a login page. Add a logout page.",
+            "Send the report to Anna. Send the report to Boris. Send the report to Clara.",
+        ] {
+            assert_eq!(dictated(text, &settings), text);
+        }
+        assert_eq!(dictated("Send it today. Send it today.", &settings), "Send it today.");
     }
 }
