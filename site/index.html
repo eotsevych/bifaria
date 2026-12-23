@@ -137,7 +137,7 @@
 
       <article class="use">
         <div><h3>Answer a client</h3><p>They wrote in German. You answer in German, by talking in English.</p></div>
-        <p class="from"><small>You say, in English</small>Thank you for the feedback. We fixed everything and I will send you the updated presentation this afternoon.</p>
+        <p class="from"><small>You say, in English</small><span lang="en">Thank you for the feedback. We fixed everything and I will send you the updated presentation this afternoon.</span></p>
         <div class="to mail">
           <p class="bar"><b>Re: Präsentation</b><span>Katrin Vogel</span></p>
           <small>They read, in German</small>
@@ -185,7 +185,7 @@
           <label><input type="radio" name="style" value="natural">Natural speech</label>
           <label><input type="radio" name="style" value="ai" checked>For AI prompts</label>
         </fieldset>
-        <p class="edit" lang="en"><del>Um,</del> <span class="raw">let's</span><span class="cased">Let's</span> move the <del>the</del> call to <del class="ai">Monday, no,</del> Tuesday at <del class="ai">four thirty PM</del> <ins>4:30 PM</ins>. <del>Uh,</del> <span class="raw">invite</span><span class="cased">Invite</span> <del class="ai">twelve</del> <ins>12</ins> people.</p>
+        <p class="edit" lang="en"><del>Um,</del> <span class="raw">let's</span><span class="cased">Let's</span> move the <del>the</del> call to <del class="ai">Monday, no,</del> Tuesday at <del class="ai">four thirty PM</del><span class="new"> <ins>4:30 PM</ins></span>. <del>Uh,</del> <span class="raw">invite</span><span class="cased">Invite</span> <del class="ai">twelve</del><span class="new"> <ins>12</ins></span> people.</p>
         <div class="pasted" aria-live="polite">
           <small>What gets pasted</small>
           <p data-style="verbatim" lang="en">Um, let's move the the call to Monday, no, Tuesday at four thirty PM. Uh, invite twelve people.</p>
@@ -212,7 +212,7 @@
       <figure class="sheet">
         <p class="file"><b>client-call.m4a</b><span>47:12</span></p>
         <div class="wave" id="wave" aria-hidden="true"></div>
-        <p class="transcript">So we agreed to move the launch to the <mark>fifteenth</mark>, and Anna sends the contract before Friday.</p>
+        <p class="transcript" lang="en">So we agreed to move the launch to the <mark>fifteenth</mark>, and Anna sends the contract before Friday.</p>
         <table>
           <caption>What each model heard</caption>
           <tr><th scope="row">Parakeet</th><td>fifteenth</td></tr>

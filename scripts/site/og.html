@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- The link preview image, 1200×630. To redraw one after the headline changes, from the repo root:
+     python3 -m http.server 8000 &
+     chrome --headless --window-size=1200,630 --virtual-time-budget=2000 --screenshot=site/assets/og-uk.png "http://localhost:8000/scripts/site/og.html?uk"
+     English has no "?uk" and is named og.png. -->
+<meta charset="utf-8">
+<link rel="stylesheet" href="/site/styles.css">
+<style>
+  body { width: 1200px; height: 630px; overflow: hidden; position: relative; font-size: 24px; }
+  .brand { position: absolute; left: 64px; top: 48px; font-size: 32px; gap: 14px; }
+  h1 { position: absolute; left: 64px; top: 122px; padding: 0; font-size: 92px; line-height: 1.15; white-space: nowrap; }
+  h1 span { position: relative; z-index: 1; }
+  h1 mark { background: var(--orange); padding: 0 0.12em 0.05em; margin-left: -0.12em; border-radius: 0.12em; }
+  .l { position: absolute; left: 0; right: 0; height: 32px; }
+  i { position: absolute; top: 372px; width: 52px; height: 102px; border: 7px solid var(--ink); border-radius: 26px; background: #fff; }
+  i.t { top: 421px; height: 52px; }
+  i.done { background: #00e5a0; }
+  b { position: absolute; top: 486px; font-size: 32px; font-weight: 800; letter-spacing: -0.03em; }
+  p { position: absolute; left: 64px; bottom: 34px; color: var(--soft); }
+</style>
+<body>
+<span class="brand"><img src="/site/assets/icon.png" alt="" width="46" height="46">Bifaria</span>
+<h1><span data-t>Talk in your language.</span><br><mark data-t>Send it in theirs.</mark></h1>
+<div class="l" style="top: 382px; background: var(--violet-field)"></div>
+<div class="l" style="top: 431px; background: var(--orange)"></div>
+<i style="left: 64px"></i><i style="left: 332px"></i><i class="t" style="left: 640px"></i><i class="done" style="left: 948px"></i>
+<b data-t style="left: 64px">Speak</b><b data-t style="left: 332px">Transcribe</b><b data-t style="left: 640px">Translate</b><b data-t style="left: 948px">Paste</b>
+<p data-t>Free and open source on computers. Free for 14 days on iPhone and iPad.</p>
+<script type="module">
+  const { _languages, ...texts } = await (await fetch("translations.json")).json();
+  const column = _languages.indexOf(location.search.slice(1));
+  if (column >= 0)
+    for (const el of document.querySelectorAll("[data-t]"))
+      el.textContent = texts[el.textContent][column];
+</script>

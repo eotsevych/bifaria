@@ -25,6 +25,7 @@ dist/
 **/dist/
 dist-ssr/
 **/dist-ssr/
+/site-dist/
 build_deps/
 # The Vulkan loader CI copies in for Windows builds (see tauri.windows.conf.json).
 src-tauri/vulkan-1.dll

@@ -1,10 +1,11 @@
 name: Deploy Website (GitHub Pages)
 
-# Publishes the static product site in site/ to https://<owner>.github.io/<repo>/.
+# Publishes the product site, built from site/ by scripts/site/build.mjs, to https://bifaria.com.
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    # The cask changes after every release, and the download links here carry the version too.
+    paths: ["site/**", "scripts/site/**", ".github/workflows/pages.yml", "packaging/homebrew/Casks/bifaria.rb"]
   workflow_dispatch:
 
 permissions:
@@ -27,14 +28,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      # New file names on every deploy, so a cached old styles.css or main.js never meets the new page.
-      - name: Version the stylesheet and script
-        run: sed -i "s/?v=dev\"/?v=${GITHUB_SHA::7}\"/g" site/index.html
+      # Adds the translated pages, the latest version's download links, and new names for
+      # styles.css and main.js, so a cached old one never meets the new page.
+      - name: Build the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: RELEASE=$(gh release view --json tagName --jq .tagName) node scripts/site/build.mjs
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: site-dist
 
       - name: Deploy to GitHub Pages
         id: deployment

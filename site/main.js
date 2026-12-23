@@ -141,7 +141,10 @@ function show(i) {
   for (const el of [pill, pipe]) el.style.setProperty("--c", s.c);
   $("pill-title").textContent = s.title;
   $("pill-sub").textContent = s.sub;
-  stops.forEach((li, n) => li.classList.toggle("on", n === s.stop));
+  stops.forEach((li, n) => {
+    li.classList.toggle("on", n === s.stop);
+    li.classList.toggle("ahead", n > s.stop);
+  });
   fillTo(done ? null : stops[s.stop]);
   if (s.title === "Translating" && to.value !== pageLang) translateHeadline(true);
   typed.lang = mode === "translate" ? to.value : from.value;
