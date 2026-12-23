@@ -1,7 +1,9 @@
 // The demo sentence in each language, and what Bifaria's offline translation made of it, unedited.
+// `send` is the headline's second line, written by hand.
 const SAMPLES = {
   en: {
     name: "English",
+    send: "Send it in theirs.",
     said: "I'm running a little late, start without me. I'll be there in ten minutes.",
     es: "Estoy un poco atrasado, empieza sin mí. Estaré allí en diez minutos.",
     de: "Ich komme ein bisschen zu spät, fang ohne mich an. Ich bin in zehn Minuten da.",
@@ -12,6 +14,7 @@ const SAMPLES = {
   },
   es: {
     name: "Spanish",
+    send: "Envíalo en el suyo.",
     said: "Voy a llegar un poco tarde, empezad sin mí. Estaré ahí en diez minutos.",
     en: "I'm going to arrive a little late, start without me. I'll be there in ten minutes.",
     de: "Ich werde ein bisschen zu spät kommen, ihr könnt ohne mich anfangen. Ich bin in zehn Minuten da.",
@@ -22,6 +25,7 @@ const SAMPLES = {
   },
   de: {
     name: "German",
+    send: "Sende es in ihrer.",
     said: "Ich verspäte mich ein bisschen, fangt ohne mich an. Ich bin in zehn Minuten da.",
     en: "I'm a little late, start without me. I'll be there in ten minutes.",
     es: "Llegaré un poco tarde, empieza sin mí. Estaré allí en diez minutos.",
@@ -32,6 +36,7 @@ const SAMPLES = {
   },
   fr: {
     name: "French",
+    send: "Envoyez dans la leur.",
     said: "Je serai un peu en retard, commencez sans moi. J'arrive dans dix minutes.",
     en: "I'll be a little late, start without me. I'll be there in ten minutes.",
     es: "Llegaré un poco tarde, empiecen sin mí. Llego en diez minutos.",
@@ -42,6 +47,7 @@ const SAMPLES = {
   },
   uk: {
     name: "Ukrainian",
+    send: "Надсилайте їхньою.",
     said: "Я трохи затримуюсь, почніть без мене. Буду за десять хвилин.",
     en: "I'll be a little late, start without me. I'll be there in ten minutes.",
     es: "Me estoy retrasando un poco, empiecen sin mí. Estaré en diez minutos.",
@@ -52,6 +58,7 @@ const SAMPLES = {
   },
   pl: {
     name: "Polish",
+    send: "Wyślij w ich języku.",
     said: "Trochę się spóźnię, zacznijcie beze mnie. Będę za dziesięć minut.",
     en: "I'll be a little late, start without me. I'll be there in ten minutes.",
     es: "Me retrasaré un poco, empiecen sin mí. Estaré en diez minutos.",
@@ -62,6 +69,7 @@ const SAMPLES = {
   },
   it: {
     name: "Italian",
+    send: "Invia nella loro.",
     said: "Farò un po' tardi, iniziate senza di me. Arrivo tra dieci minuti.",
     en: "I'll be a little late, start without me. I'll arrive in ten minutes.",
     es: "Llegaré un poco tarde, empiecen sin mí. Llego en diez minutos.",
@@ -80,10 +88,13 @@ const from = $("from");
 const to = $("to");
 const stops = pipe.querySelectorAll("li");
 const keys = document.querySelectorAll("button.key");
+const theirs = $("theirs");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const pageLang = document.documentElement.lang;
 
 let mode = "translate";
 let timer;
+let headlineTimer;
 
 // The app's own stages, colors and wording. `stop` is the matching stop on the line.
 function stages() {
@@ -103,6 +114,25 @@ function stages() {
       ];
 }
 
+// The colored line has reached this stop; past the last one it runs off the page.
+function fillTo(stop) {
+  const box = pipe.getBoundingClientRect();
+  const li = stop && stop.getBoundingClientRect();
+  pipe.style.setProperty("--right", li ? `${box.right - li.left}px` : "-20px");
+  pipe.style.setProperty("--bottom", li ? `${box.bottom - li.top}px` : "-20px");
+}
+
+// The headline's second line, in the language the demo is translating into.
+function translateHeadline(on) {
+  clearTimeout(headlineTimer);
+  if (on) {
+    theirs.textContent = SAMPLES[to.value].send;
+    theirs.lang = to.value;
+    headlineTimer = setTimeout(translateHeadline, 5000, false);
+  }
+  theirs.parentElement.classList.toggle("on", on);
+}
+
 function show(i) {
   const s = stages()[i];
   const done = s.state === "done";
@@ -112,6 +142,8 @@ function show(i) {
   $("pill-title").textContent = s.title;
   $("pill-sub").textContent = s.sub;
   stops.forEach((li, n) => li.classList.toggle("on", n === s.stop));
+  fillTo(done ? null : stops[s.stop]);
+  if (s.title === "Translating" && to.value !== pageLang) translateHeadline(true);
   typed.lang = mode === "translate" ? to.value : from.value;
   typed.textContent = done ? $(mode === "translate" ? "translated" : "said").textContent : "";
   for (const key of keys)
@@ -122,6 +154,12 @@ function show(i) {
 function run(newMode) {
   mode = newMode;
   clearTimeout(timer);
+  translateHeadline(false);
+  // Start again from the key: empty the line at once, then let it fill.
+  pipe.classList.add("empty");
+  pipe.dataset.mode = mode;
+  void pipe.offsetWidth;
+  pipe.classList.remove("empty");
   show(reduceMotion ? stages().length - 1 : 0);
 }
 
@@ -134,13 +172,18 @@ function setLangs(a, b) {
   $("translated").lang = b;
 }
 
+const languageNames = new Intl.DisplayNames([pageLang], { type: "language" });
 for (const select of [from, to])
   select.replaceChildren(
-    ...Object.entries(SAMPLES).map(([code, { name }]) => new Option(name, code)),
+    ...Object.keys(SAMPLES).map((code) => {
+      const name = languageNames.of(code);
+      return new Option(name[0].toUpperCase() + name.slice(1), code);
+    }),
   );
 // Start from the visitor's own language: English speakers send Spanish, everyone else English.
 const mine = navigator.language.slice(0, 2);
-let pair = SAMPLES[mine] && mine !== "en" ? [mine, "en"] : ["en", "es"];
+const speaks = SAMPLES[mine] && mine !== "en" ? mine : pageLang;
+let pair = speaks === "en" ? ["en", "es"] : [speaks, "en"];
 setLangs(...pair);
 run(mode);
 
@@ -173,14 +216,41 @@ for (let i = 0; i < 72; i++) {
   $("wave").append(bar);
 }
 
-// Name the visitor's computer on the free download buttons.
+// Offer the page in the visitor's language, if there is one.
+const ownPage = document.querySelector(`#langs a[lang="${mine}"]`);
+if (ownPage && mine !== pageLang) {
+  const hint = ownPage.cloneNode(true);
+  hint.className = "lang-hint";
+  document.querySelector(".lang").before(hint);
+}
+
+// Point the first button at the visitor's own device. An iPad says it's a Mac, but Macs have no touch.
 const ua = navigator.userAgent;
-const os =
-  /Mac/.test(ua) && !/iPhone|iPad/.test(ua)
+const iOS = /iPhone|iPad/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1);
+const os = iOS
+  ? null
+  : /Mac/.test(ua)
     ? "Mac"
     : /Windows/.test(ua)
       ? "Windows"
       : /Linux/.test(ua) && !/Android/.test(ua)
         ? "Linux"
         : null;
-if (os) for (const a of document.querySelectorAll(".dl")) a.textContent = `Download for ${os}`;
+const computer = $("hero-computer");
+if (iOS) {
+  computer.classList.add("btn-line");
+  $("hero-iphone").classList.remove("btn-line");
+  computer.before($("hero-iphone"));
+}
+if (os) {
+  const system = $("systems").querySelector(`[data-os="${os}"]`);
+  $("systems").prepend(system);
+  system.classList.add("yours");
+  computer.textContent = computer.dataset.os.replace("{os}", os);
+  // Linux has three packages to choose from, so its button leads to the list.
+  if (os !== "Linux") {
+    computer.href = system.querySelector("a").href;
+    // The download starts, and the page shows what to do with it.
+    if (os === "Mac") computer.addEventListener("click", () => $("start").scrollIntoView());
+  }
+}

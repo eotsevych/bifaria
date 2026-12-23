@@ -5,51 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bifaria Privacy Policy</title>
 <meta name="description" content="Bifaria runs on your iPhone. Your audio and text stay on your device. No account and no tracking.">
-<style>
-  :root {
-    --bg: #ffffff;
-    --text: #16161d;
-    --muted: #5b5b6b;
-    --accent: #5b4fe0;
-    --border: #e6e6ee;
-    --card: #f6f6fa;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #06060f;
-      --text: #f2f2f7;
-      --muted: #a5a5b8;
-      --accent: #a593ff;
-      --border: #22222f;
-      --card: #10101c;
-    }
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
-  }
-  main { max-width: 680px; margin: 0 auto; padding: 48px 16px 64px; }
-  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; }
-  h2 { font-size: 19px; margin: 36px 0 8px; }
-  p, li { color: var(--text); }
-  .muted { color: var(--muted); font-size: 14px; }
-  .summary {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 16px 20px;
-    margin: 28px 0 8px;
-  }
-  .summary ul { margin: 0; padding-left: 20px; }
-  a { color: var(--accent); }
-  footer { margin-top: 48px; border-top: 1px solid var(--border); padding-top: 16px; }
-</style>
+<meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://bifaria.com/privacy.html">
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="stylesheet" href="/styles.css?v=dev">
 </head>
 <body>
-<main>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="wrap nav-row">
+    <a class="brand" href="/"><img src="/assets/icon-96.png" alt="" width="30" height="30">Bifaria</a>
+    <nav aria-label="Pages">
+      <a href="/">Home</a>
+      <a href="/support.html">Support</a>
+      <a href="/privacy.html">Privacy</a>
+    </nav>
+    <a class="btn btn-small" href="/#get">Get Bifaria</a>
+  </div>
+</header>
+
+<main class="doc" id="main">
   <h1>Bifaria Privacy Policy</h1>
   <p class="muted">Effective December 13, 2026</p>
   <p class="muted">This policy covers the Bifaria app for iPhone and iPad only, not the open-source app for computers.</p>
@@ -91,8 +67,20 @@
 
   <h2>Contact</h2>
   <p>Questions about privacy? Open an issue at <a href="https://github.com/eotsevych/bifaria/issues">github.com/eotsevych/bifaria/issues</a>.</p>
-
-  <footer class="muted">Bifaria · On-device only · No account</footer>
 </main>
+
+<footer class="footer">
+  <div class="wrap footer-row">
+    <a class="brand" href="/"><img src="/assets/icon-96.png" alt="" width="24" height="24">Bifaria</a>
+    <nav aria-label="Footer">
+      <a href="/#get">Download</a>
+      <a href="/support.html">Support</a>
+      <a href="/privacy.html">Privacy Policy</a>
+      <a href="https://github.com/eotsevych/bifaria/releases">What's new</a>
+      <a href="https://github.com/eotsevych/bifaria">GitHub</a>
+    </nav>
+    <span>© 2026 Eugene Otsevich</span>
+  </div>
+</footer>
 </body>
 </html>

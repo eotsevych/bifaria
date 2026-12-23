@@ -4,81 +4,96 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bifaria Support</title>
-<meta name="description" content="Help with Bifaria: getting started, the free trial and plans, and how to contact us.">
-<style>
-  :root {
-    --bg: #ffffff;
-    --text: #16161d;
-    --muted: #5b5b6b;
-    --accent: #5b4fe0;
-    --border: #e6e6ee;
-    --card: #f6f6fa;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #06060f;
-      --text: #f2f2f7;
-      --muted: #a5a5b8;
-      --accent: #a593ff;
-      --border: #22222f;
-      --card: #10101c;
-    }
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
-  }
-  main { max-width: 680px; margin: 0 auto; padding: 48px 16px 64px; }
-  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; }
-  h2 { font-size: 19px; margin: 36px 0 8px; }
-  p, li { color: var(--text); }
-  .muted { color: var(--muted); font-size: 14px; }
-  .summary {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 16px 20px;
-    margin: 28px 0 8px;
-  }
-  .summary ul { margin: 0; padding-left: 20px; }
-  a { color: var(--accent); }
-  footer { margin-top: 48px; border-top: 1px solid var(--border); padding-top: 16px; }
-</style>
+<meta name="description" content="Help with Bifaria on Mac, Windows, Linux, iPhone and iPad: installing, permissions, keys, translation, the free trial and plans.">
+<meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://bifaria.com/support.html">
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="stylesheet" href="/styles.css?v=dev">
 </head>
 <body>
-<main>
-  <p class="muted"><a href="./">← Bifaria</a></p>
-  <h1>Bifaria Support</h1>
-  <p class="muted">On-device dictation for iPhone</p>
-
-  <div class="summary">
-    <ul>
-      <li>Questions or problems? <a href="https://github.com/eotsevych/bifaria/issues">Open an issue</a> and we'll reply there.</li>
-      <li>Please include your iPhone model, iOS version and, if you can, your logs, shared from the <b>Logs</b> tab.</li>
-    </ul>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="wrap nav-row">
+    <a class="brand" href="/"><img src="/assets/icon-96.png" alt="" width="30" height="30">Bifaria</a>
+    <nav aria-label="Pages">
+      <a href="/">Home</a>
+      <a href="/support.html">Support</a>
+      <a href="/privacy.html">Privacy</a>
+    </nav>
+    <a class="btn btn-small" href="/#get">Get Bifaria</a>
   </div>
+</header>
 
-  <h2>Getting started</h2>
-  <p>Open <b>Settings › Speech</b> and pick a model: <b>Apple</b> (built into iOS) or a <b>Custom Model</b>, which downloads once and then works offline. The first time Bifaria opens after a download, it optimizes the model for your iPhone, which takes a minute or two. Then tap the record button on Dictate, speak, and tap it again. The text is copied and kept in History.</p>
+<main class="doc" id="main">
+  <h1>Support</h1>
+  <p>Can't find it here? <a href="https://github.com/eotsevych/bifaria/issues">Open an issue</a> and we'll reply there. Say which device and system version you use. On iPhone, you can share your logs from the <b>Logs</b> tab.</p>
+  <p class="jump"><a class="btn" href="#computer">On a computer</a> <a class="btn" href="#iphone">On iPhone and iPad</a></p>
 
-  <h2>Dictate from any app</h2>
-  <p>In <b>Settings › Shortcut</b>, tap <b>Add to Shortcuts</b>. Then in the iPhone's <b>Settings › Accessibility › Touch › Back Tap</b>, choose <b>Bifaria Dictate</b> for Double Tap. Double-tap the back of your iPhone to start, again to stop, then paste. You can also use the Home Screen widget or the Control Center control.</p>
+  <h2 id="computer">On a computer</h2>
 
-  <h2>Free trial and plans</h2>
-  <p>Bifaria is free for 14 days with every feature. After that, recording needs Monthly, Yearly or Lifetime. History, Logs and copying keep working without a plan.</p>
+  <h3>Installing</h3>
+  <ul>
+    <li><b>Mac:</b> open the downloaded file, drag Bifaria into Applications and open it from there. It's signed and notarized by Apple.</li>
+    <li><b>Windows:</b> the <a href="https://apps.microsoft.com/detail/9NVMTPSDZFWR">Microsoft Store</a> version installs without warnings. If you use the .exe instead, Windows may say it "protected your PC", as it does with new open-source apps: click <b>More info</b>, then <b>Run anyway</b>.</li>
+    <li><b>Linux:</b> make the AppImage runnable (<code>chmod +x</code>) and open it, or install the .deb or .rpm with your package manager. It needs Ubuntu 24.04, Debian 13, Fedora 40 or newer.</li>
+  </ul>
+
+  <h3>The keys do nothing, or nothing is pasted (Mac)</h3>
+  <p>Bifaria needs two permissions in <b>System Settings › Privacy &amp; Security</b>: <b>Microphone</b>, to hear you, and <b>Accessibility</b>, to notice your keys and paste. If Accessibility is already on, remove Bifaria from the list with <b>–</b> and add it again.</p>
+
+  <h3>Changing the keys</h3>
+  <p>The key that writes is in <b>Settings › General</b>, and the key that translates is in <b>Settings › Translations</b>. On a Mac, one key is enough, such as right Option or right Control. Windows and Linux need a combination; the first one is <b>Ctrl + Shift + Space</b>.</p>
+
+  <h3 id="wayland">Linux with Wayland: keys and pasting</h3>
+  <p>Wayland doesn't let apps listen for keys, so give these commands to your desktop's own shortcuts:</p>
+  <pre><code>bifaria --toggle      # start or stop, written as you said it
+bifaria --translate   # start or stop, translated
+bifaria --cancel      # drop the recording</code></pre>
+  <p>On GNOME they go in <b>Settings › Keyboard › Keyboard Shortcuts › Custom Shortcuts</b>. On KDE Plasma, <b>System Settings › Shortcuts › Add New › Command or Script</b>. With the AppImage, use its full path instead of <code>bifaria</code>.</p>
+  <p>To paste, Bifaria uses a small tool: <code>ydotool</code> or <code>dotool</code> on GNOME and KDE, <code>wtype</code> on Sway and Hyprland, <code>xdotool</code> on X11. Install <code>wl-clipboard</code> as well. If it still can't paste, the text is on your clipboard: press Ctrl + V.</p>
+
+  <h3>It hears the wrong language</h3>
+  <p>In <b>Settings › Transcription</b>, set <b>Spoken language</b>, or add the languages you don't speak to <b>Excluded languages</b>. If Whisper picks one of those by mistake, Bifaria listens to the recording again in your language.</p>
+
+  <h3>A translation failed</h3>
+  <p>What you said is on your clipboard and, if you keep a history, in History. Choose <b>Retry</b> on the pill or in the menu bar or tray. If it keeps failing, check in <b>Settings › Translations › Language packs</b> that the language is downloaded.</p>
+
+  <h3>Updating</h3>
+  <p>Bifaria checks once a day and tells you when a new version is ready. Install it from the menu bar or tray icon, or in <b>Settings › General</b>. The Microsoft Store updates its own version. For .deb and .rpm, install the new package from the <a href="/#get">download list</a>.</p>
+
+  <h2 id="iphone">On iPhone and iPad</h2>
+
+  <h3>Getting started</h3>
+  <p>Open <b>Settings › Speech</b> and pick a model: <b>Apple</b> (built into iOS) or a <b>Custom Model</b>, which downloads once and then works offline. The first time Bifaria opens after a download, it optimizes the model for your device, which takes a minute or two. Then tap a record button on Dictate, speak, and tap it again. The text is copied and kept in History.</p>
+
+  <h3>Dictate from any app</h3>
+  <p>In <b>Settings › Shortcut</b>, tap <b>Add to Shortcuts</b>. Then in the iPhone's <b>Settings › Accessibility › Touch › Back Tap</b>, choose <b>Bifaria Dictate</b> for Double Tap and <b>Bifaria Translate</b> for Triple Tap. Tap the back of your iPhone to start, again to stop, then paste. You can also use the Home Screen widget or the Control Center control.</p>
+
+  <h3>Free trial and plans</h3>
+  <p>Bifaria is free for 14 days with every feature. After that, recording needs Weekly, Monthly, Yearly or Lifetime. History, Logs and copying keep working without a plan.</p>
   <ul>
     <li><b>Restore a purchase:</b> open Settings › Plan and tap <b>Restore purchase</b>.</li>
     <li><b>Cancel a subscription:</b> iPhone Settings › your name › Subscriptions › Bifaria.</li>
-    <li><b>Refunds:</b> are handled by Apple at <a href="https://reportaproblem.apple.com">reportaproblem.apple.com</a>.</li>
+    <li><b>Refunds</b> are handled by Apple at <a href="https://reportaproblem.apple.com">reportaproblem.apple.com</a>.</li>
   </ul>
 
-  <h2>Privacy</h2>
-  <p>Your voice and text stay on your iPhone. Read the <a href="privacy.html">Privacy Policy</a>.</p>
-
-  <footer class="muted">Bifaria · On-device only · No account</footer>
+  <h3>Privacy</h3>
+  <p>Your voice and text stay on your iPhone. Read the <a href="/privacy.html">Privacy Policy</a>.</p>
 </main>
+
+<footer class="footer">
+  <div class="wrap footer-row">
+    <a class="brand" href="/"><img src="/assets/icon-96.png" alt="" width="24" height="24">Bifaria</a>
+    <nav aria-label="Footer">
+      <a href="/#get">Download</a>
+      <a href="/support.html">Support</a>
+      <a href="/privacy.html">Privacy Policy</a>
+      <a href="https://github.com/eotsevych/bifaria/releases">What's new</a>
+      <a href="https://github.com/eotsevych/bifaria">GitHub</a>
+    </nav>
+    <span>© 2026 Eugene Otsevich</span>
+  </div>
+</footer>
 </body>
 </html>
