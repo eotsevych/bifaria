@@ -580,6 +580,7 @@ impl AneHelper {
     /// (compiled for that device on the first load, which can take tens of seconds; Core ML caches it).
     fn start(path: &Path, dir: &Path, version: &str, units: &str) -> Result<Self, String> {
         let mut helper = Self::spawn(path)?;
+        crate::perf::helper_started(helper.child.id());
         helper.ask(json!({ "op": "load", "dir": dir, "version": version, "units": units }))?;
         Ok(helper)
     }
@@ -631,6 +632,7 @@ impl AneHelper {
 
 impl Drop for AneHelper {
     fn drop(&mut self) {
+        crate::perf::helper_stopped(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

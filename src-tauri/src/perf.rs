@@ -9,7 +9,7 @@
 use serde::Serialize;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -24,6 +24,9 @@ const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;
 
 static APP_START: OnceLock<Instant> = OnceLock::new();
 static DICTATIONS: AtomicU64 = AtomicU64::new(0);
+/// The speech helper process holding a model (`bifaria-asr`, `bifaria-engine`), 0 when there is
+/// none. The model's memory is in that process, so the app's own figure doesn't show it.
+static HELPER_PID: AtomicU32 = AtomicU32::new(0);
 
 /// Pipeline stages in order. A run that ends early files its unfinished time under the stage after
 /// the last one it completed.
@@ -59,6 +62,9 @@ pub fn init() {
                 // CPU averaged over the whole interval since the previous heartbeat.
                 "app_cpu_pct": reading.app_cpu_pct,
                 "app_rss_mb": reading.app_rss_mb,
+                // Null while no helper has a model loaded.
+                "helper_mem_mb": reading.helper_mem_mb,
+                "helper_neural_mb": reading.helper_neural_mb,
                 "system_cpu_pct": reading.system_cpu_pct,
                 "available_mem_mb": reading.available_mem_mb,
                 "swap_used_mb": reading.swap_used_mb,
@@ -66,6 +72,17 @@ pub fn init() {
             }));
         }
     });
+}
+
+/// A speech helper started; its memory is logged until `helper_stopped`.
+pub fn helper_started(pid: u32) {
+    HELPER_PID.store(pid, Ordering::Relaxed);
+}
+
+/// Call before the helper is reaped: after that its pid can belong to another process.
+pub fn helper_stopped(pid: u32) {
+    // Only its own registration, not that of a helper started since.
+    let _ = HELPER_PID.compare_exchange(pid, 0, Ordering::Relaxed, Ordering::Relaxed);
 }
 
 fn uptime_sec() -> u64 {
@@ -225,18 +242,24 @@ impl PerfRun {
         });
         append(&record);
 
+        let helper = match (usage.helper_mem_peak_mb, usage.helper_neural_peak_mb) {
+            (Some(mem), Some(neural)) => format!(" | helper RAM peak {} MB + Neural Engine {} MB", mem, neural),
+            (Some(mem), None) => format!(" | helper RAM peak {} MB", mem),
+            _ => String::new(),
+        };
         let stage_list: Vec<String> = self.stages.iter().map(|(n, ms)| format!("{} {}", n, ms)).collect();
         crate::pipeline_logger::log_stage_event(
             &get_data_dir(),
             "PERF",
             &format!(
-                "{} in {} ms [{}] | app CPU avg {:.0}% peak {:.0}% | app RAM peak {} MB | system CPU avg {:.0}% | free RAM min {} MB",
+                "{} in {} ms [{}] | app CPU avg {:.0}% peak {:.0}% | app RAM peak {} MB{} | system CPU avg {:.0}% | free RAM min {} MB",
                 self.outcome,
                 total_ms,
                 stage_list.join(", "),
                 usage.app_cpu_avg_pct,
                 usage.app_cpu_peak_pct,
                 usage.app_rss_peak_mb,
+                helper,
                 usage.system_cpu_avg_pct,
                 usage.available_mem_min_mb,
             ),
@@ -266,7 +289,7 @@ fn append(value: &serde_json::Value) {
     }
 }
 
-/// Reads this process's CPU and memory and the system's CPU, memory and swap.
+/// Reads this process's CPU and memory, the speech helper's memory, and the system's CPU, memory and swap.
 struct Probe {
     sys: System,
     pid: Option<sysinfo::Pid>,
@@ -277,6 +300,9 @@ struct Reading {
     /// Percent of one core (400% = four cores busy).
     app_cpu_pct: f32,
     app_rss_mb: u64,
+    /// See `helper_memory_mb`; None while no helper has a model loaded.
+    helper_mem_mb: Option<u64>,
+    helper_neural_mb: Option<u64>,
     system_cpu_pct: f32,
     available_mem_mb: u64,
     swap_used_mb: u64,
@@ -310,8 +336,44 @@ impl Probe {
                 reading.app_rss_mb = p.memory() / (1024 * 1024);
             }
         }
+        let helper = HELPER_PID.load(Ordering::Relaxed);
+        if helper != 0 {
+            if let Some((mem, neural)) = helper_memory_mb(helper) {
+                reading.helper_mem_mb = Some(mem);
+                reading.helper_neural_mb = neural;
+            }
+        }
         reading
     }
+}
+
+/// Memory of the process `pid` in MB: its own, and what its models hold on the Neural Engine (None
+/// where that can't be read). The Neural Engine part is in neither the process's RSS nor its
+/// footprint: Parakeet Ultra shows as ~40 MB while holding 600 MB more there.
+#[cfg(target_os = "macos")]
+fn helper_memory_mb(pid: u32) -> Option<(u64, Option<u64>)> {
+    extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+    }
+    // struct rusage_info_v6 in <sys/resource.h> as 64-bit words. macOS 13+, which is older than any
+    // macOS the helper with Neural Engine models runs on.
+    const RUSAGE_INFO_V6: i32 = 6;
+    const WORDS: usize = 58;
+    const PHYS_FOOTPRINT: usize = 9;
+    const NEURAL_FOOTPRINT: usize = 46;
+    let mut info = [0u64; WORDS];
+    if unsafe { proc_pid_rusage(pid as i32, RUSAGE_INFO_V6, info.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    Some((info[PHYS_FOOTPRINT] / (1024 * 1024), Some(info[NEURAL_FOOTPRINT] / (1024 * 1024))))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn helper_memory_mb(pid: u32) -> Option<(u64, Option<u64>)> {
+    let pid = sysinfo::Pid::from_u32(pid);
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), false, ProcessRefreshKind::nothing().with_memory());
+    sys.process(pid).map(|p| (p.memory() / (1024 * 1024), None))
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -322,6 +384,9 @@ struct Usage {
     app_rss_start_mb: u64,
     app_rss_peak_mb: u64,
     app_rss_end_mb: u64,
+    /// Null when no helper had a model loaded during the run.
+    helper_mem_peak_mb: Option<u64>,
+    helper_neural_peak_mb: Option<u64>,
     system_cpu_avg_pct: f32,
     system_cpu_peak_pct: f32,
     available_mem_min_mb: u64,
@@ -343,6 +408,8 @@ impl Sampler {
             let first = probe.read();
             let mut u = Usage {
                 app_rss_start_mb: first.app_rss_mb,
+                helper_mem_peak_mb: first.helper_mem_mb,
+                helper_neural_peak_mb: first.helper_neural_mb,
                 available_mem_min_mb: first.available_mem_mb,
                 ..Default::default()
             };
@@ -357,6 +424,8 @@ impl Sampler {
                 u.system_cpu_peak_pct = u.system_cpu_peak_pct.max(r.system_cpu_pct);
                 u.app_rss_peak_mb = u.app_rss_peak_mb.max(r.app_rss_mb);
                 u.app_rss_end_mb = r.app_rss_mb;
+                u.helper_mem_peak_mb = u.helper_mem_peak_mb.max(r.helper_mem_mb);
+                u.helper_neural_peak_mb = u.helper_neural_peak_mb.max(r.helper_neural_mb);
                 u.available_mem_min_mb = u.available_mem_min_mb.min(r.available_mem_mb);
                 u.swap_used_peak_mb = u.swap_used_peak_mb.max(r.swap_used_mb);
                 if stop_flag.load(Ordering::Relaxed) {
@@ -498,6 +567,19 @@ mod tests {
         assert!(usage.app_rss_peak_mb > 0);
         assert!(usage.app_cpu_peak_pct > 0.0);
         assert!(usage.available_mem_min_mb > 0);
+    }
+
+    #[test]
+    fn reads_another_process_memory() {
+        // This test process stands in for the helper: it holds 64 MB more after the allocation.
+        let pid = std::process::id();
+        let (before, _) = helper_memory_mb(pid).expect("a running process");
+        let held = std::hint::black_box(vec![1u8; 64 * 1024 * 1024]);
+        let (after, neural) = helper_memory_mb(pid).expect("a running process");
+        assert!(after >= before + 40, "{} → {} MB", before, after);
+        assert_eq!(neural.is_some(), cfg!(target_os = "macos"));
+        drop(held);
+        assert!(helper_memory_mb(i32::MAX as u32).is_none());
     }
 
     #[test]
