@@ -61,17 +61,27 @@ def main():
              "post_process", "translation", "paste", "history_db", "finalize"]
     stages = sorted({s for r in ok for s in r["stages_ms"]}, key=lambda s: order.index(s) if s in order else len(order))
 
+    # The model's memory is in the speech helper's process: its own plus the Neural Engine's (macOS).
+    def helper_mb(mem, neural):
+        return None if mem is None else mem + (neural or 0)
+
+    def helper_peak(r):
+        return helper_mb(r["usage"].get("helper_mem_peak_mb"), r["usage"].get("helper_neural_peak_mb"))
+
+    has_helper = any(helper_peak(r) is not None for r in ok)
+
     by_day = defaultdict(list)
     for r in ok:
         by_day[r["ts"][:10]].append(r)
     table(
         "Median per day (ms; speed = seconds of speech per second of inference, higher is better)",
-        ["day", "n", "total", "speed", "wait"] + stages + ["cpu avg%", "ram peak MB"],
+        ["day", "n", "total", "speed", "wait"] + stages + ["cpu avg%", "ram peak MB"] + ["helper peak MB"] * has_helper,
         [
             [day, len(rs), median(r["total_ms"] for r in rs), median(r["speed_factor"] for r in rs),
              median(r["model_wait_ms"] for r in rs)]
             + [median(r["stages_ms"].get(s) for r in rs) for s in stages]
             + [median(r["usage"]["app_cpu_avg_pct"] for r in rs), median(r["usage"]["app_rss_peak_mb"] for r in rs)]
+            + [median(helper_peak(r) for r in rs)] * has_helper
             for day, rs in sorted(by_day.items())
         ],
     )
@@ -129,10 +139,12 @@ def main():
               ["service", "model", "pair", "n", "failed", "median ms", "p90 ms", "ms/100 chars", "out/in chars"], rows)
 
     if beats:
+        # Only heartbeats with a model loaded have the helper's memory.
+        helper = [m for m in (helper_mb(b.get("helper_mem_mb"), b.get("helper_neural_mb")) for b in beats) if m is not None]
         table("App memory between dictations (heartbeats, first / last / max)", ["", "first", "last", "max"], [
             ["app RAM MB", beats[0]["app_rss_mb"], beats[-1]["app_rss_mb"], max(b["app_rss_mb"] for b in beats)],
             ["swap MB", beats[0]["swap_used_mb"], beats[-1]["swap_used_mb"], max(b["swap_used_mb"] for b in beats)],
-        ])
+        ] + ([["helper MB", helper[0], helper[-1], max(helper)]] if helper else []))
 
     slowest = sorted(ok, key=lambda r: r["total_ms"], reverse=True)[:5]
     table("Slowest dictations", ["time", "total", "speech s", "slowest stage", "thermal", "low power", "uptime h"], [

@@ -33,6 +33,7 @@ attention to the last 24 hours.
      the time an error stays on the pill isn't counted. Older runs lack that last stage.
    - heartbeats: `app_rss_mb` against `app_uptime_sec` (memory growth while idle), and app restarts
      (`app_uptime_sec` dropping back near 0)
+   - `helper_mem_peak_mb` over a session (growth across dictations while the model stays loaded)
    - `inference_ms` against `speech_sec` (inference should scale roughly linearly with speech)
 
 3. Translations (skip if the report's Translation table is missing): run
@@ -76,6 +77,13 @@ attention to the last 24 hours.
   `available_mem_min_mb` low or `swap_used_peak_mb` rising means memory pressure. On macOS
   `available_mem_min_mb` comes from the kernel's memory-pressure level; before 0.1.10 it was
   always 0 there, so ignore it in older lines.
+- `helper_mem_peak_mb`, `helper_neural_peak_mb` (in `usage`) and `helper_mem_mb`, `helper_neural_mb`
+  (in heartbeats), in lines written after 1.0.6: memory of the speech helper that holds the model
+  (`bifaria-asr`, `bifaria-engine`), which `app_rss_*` doesn't include. Its own memory and the part
+  on the Neural Engine are separate, so add them; the Neural Engine part is wired (it can't be
+  swapped out) and is null on Windows and Linux. All are null while no helper has a model loaded,
+  as in most heartbeats with a short idle limit, and with Whisper, which runs in the app itself.
+  Parakeet Ultra: about 40 + 607 MB idle, 135 + 607 MB after a 5-minute recording.
 - `app_version`: the Bifaria version that wrote the line (since 0.1.12; older lines lack it, so
   tell builds apart by restarts). Compare versions before blaming a release.
 - `context`: `thermal_state` (nominal/fair/serious/critical), `low_power_mode`, `load_avg_1m`
@@ -90,7 +98,7 @@ attention to the last 24 hours.
 - **One stage dominating**: e.g. `vad` in seconds (it should be ~100 ms per 10 s of audio),
   `history_db` > 500 ms (DB size or disk), `paste` > 200 ms, `stop_capture` > 300 ms (denoise).
 - **Model load cost**: `model_wait_ms` and `MODEL_LOAD` times; compare `on_start` vs `on_stop`
-  runs for both latency and `app_rss_peak_mb`.
+  runs for both latency and memory (`app_rss_peak_mb` plus the helper's).
 - **Failures/cancellations clustering** at a stage or time.
 
 ## Translation accuracy
