@@ -13,7 +13,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -221,14 +221,27 @@ pub fn cached_status(source: &str, target: &str) -> Option<String> {
 /// helper, and the first translation (Nov 18, after a reboot) failed "not downloaded" on a cold model.
 fn last_source() -> &'static Mutex<HashMap<String, String>> {
     static LAST: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    LAST.get_or_init(|| {
-        let saved = std::fs::read_to_string(last_source_file()).ok().and_then(|text| serde_json::from_str(&text).ok());
-        Mutex::new(saved.unwrap_or_default())
-    })
+    LAST.get_or_init(|| Mutex::new(load_last_source(&last_source_file())))
 }
 
 fn last_source_file() -> PathBuf {
+    if cfg!(test) {
+        // Some tests translate for real; they must not write into the app's own data.
+        return std::env::temp_dir().join(format!("bifaria_last_source_{}.json", std::process::id()));
+    }
     crate::settings::get_data_dir().join("apple_translate_last_source.json")
+}
+
+/// Empty when the file is missing or unreadable: the next translation writes it again.
+fn load_last_source(file: &Path) -> HashMap<String, String> {
+    std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+fn save_last_source(file: &Path, last: &HashMap<String, String>) {
+    let saved = serde_json::to_string(last).map_err(std::io::Error::from).and_then(|json| std::fs::write(file, json));
+    if let Err(e) = saved {
+        log::warn!("Couldn't save the last translated languages: {e}");
+    }
 }
 
 /// What keeps a recording from being translated with these languages, as a sentence to show; `None`
@@ -366,7 +379,7 @@ pub async fn translate(text: &str, source: Option<&str>, target: &str, model: &s
         let mut last = last_source().lock().unwrap();
         if last.get(target) != Some(&used) {
             last.insert(target.to_string(), used.clone());
-            let _ = serde_json::to_string(&*last).map(|json| std::fs::write(last_source_file(), json));
+            save_last_source(&last_source_file(), &last);
         }
     }
     Ok(AppleTranslation { text, source: used })
@@ -534,6 +547,19 @@ mod tests {
         for none in ["Auto", "auto", "unknown", "", "No Translation", "Klingon language"] {
             assert_eq!(to_bcp47(none), None, "{none}");
         }
+    }
+
+    #[test]
+    fn last_source_survives_a_restart() {
+        assert!(!last_source_file().starts_with(crate::settings::get_data_dir()), "tests must not touch the app's data");
+        let file = std::env::temp_dir().join(format!("bifaria_last_source_restart_{}.json", std::process::id()));
+        assert!(load_last_source(&file).is_empty(), "no file yet");
+        let last = HashMap::from([("en".to_string(), "uk".to_string()), ("de".to_string(), "en".to_string())]);
+        save_last_source(&file, &last);
+        assert_eq!(load_last_source(&file), last);
+        std::fs::write(&file, "{ not json").unwrap();
+        assert!(load_last_source(&file).is_empty(), "a damaged file is ignored");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]
