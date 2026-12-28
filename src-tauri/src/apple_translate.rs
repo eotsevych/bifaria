@@ -216,10 +216,19 @@ pub fn cached_status(source: &str, target: &str) -> Option<String> {
     status_cache().lock().unwrap().get(&format!("{source}>{target}")).cloned()
 }
 
-/// The source language of the last translation to each target, used to warm up the model.
+/// The source language of the last translation to each target, used to warm up the model. Kept in a
+/// file: with the source on Auto and nothing remembered after a restart, the warm-up only started the
+/// helper, and the first translation (Nov 18, after a reboot) failed "not downloaded" on a cold model.
 fn last_source() -> &'static Mutex<HashMap<String, String>> {
     static LAST: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    LAST.get_or_init(|| Mutex::new(HashMap::new()))
+    LAST.get_or_init(|| {
+        let saved = std::fs::read_to_string(last_source_file()).ok().and_then(|text| serde_json::from_str(&text).ok());
+        Mutex::new(saved.unwrap_or_default())
+    })
+}
+
+fn last_source_file() -> PathBuf {
+    crate::settings::get_data_dir().join("apple_translate_last_source.json")
 }
 
 /// What keeps a recording from being translated with these languages, as a sentence to show; `None`
@@ -353,7 +362,13 @@ pub async fn translate(text: &str, source: Option<&str>, target: &str, model: &s
     if text.is_empty() {
         return Err(AppleError::Other("returned an empty translation".to_string()));
     }
-    last_source().lock().unwrap().insert(target.to_string(), used.clone());
+    {
+        let mut last = last_source().lock().unwrap();
+        if last.get(target) != Some(&used) {
+            last.insert(target.to_string(), used.clone());
+            let _ = serde_json::to_string(&*last).map(|json| std::fs::write(last_source_file(), json));
+        }
+    }
     Ok(AppleTranslation { text, source: used })
 }
 

@@ -243,7 +243,7 @@ struct Request: Decodable {
 @MainActor var sessions: [String: TranslationSession] = [:]
 
 @MainActor
-func handle(_ request: Request) async -> [String: Any] {
+func handle(_ request: Request, isRetry: Bool = false) async -> [String: Any] {
     let preferred = request.model.flatMap(Model.init(rawValue:))
     switch request.op {
     case "ping":
@@ -337,6 +337,13 @@ func handle(_ request: Request) async -> [String: Any] {
         } catch {
             // A failed session (e.g. its languages were removed meanwhile) is rebuilt next time.
             sessions[key] = nil
+            // The first translation after a reboot or a long idle can fail "not installed" for a
+            // downloaded pair (Logs, Nov 18: 377 ms, the same pair worked on the next try): the system
+            // translation service is still starting. Once more with a fresh session after a pause.
+            if !isRetry, TranslationError.notInstalled ~= error {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                return await handle(request, isRetry: true)
+            }
             var result = describe(error, source: source, target: target)
             result["ms"] = elapsedMs(since: started)
             return result
