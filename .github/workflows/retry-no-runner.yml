@@ -1,0 +1,64 @@
+name: Retry builds that got no runner
+
+# GitHub is often short of macOS arm64 runners. It cancels a job that waited ~15 minutes for one
+# ("The job was not acquired by Runner of type hosted"), and that fails the whole build.
+# This re-runs only those jobs. A build where any job really failed is left alone.
+on:
+  workflow_run:
+    workflows: ["Build Bifaria (All Platforms)"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: retry-${{ github.event.workflow_run.id }}
+
+jobs:
+  retry:
+    name: Re-run jobs that got no runner
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      MAX_ATTEMPTS: "6"
+    steps:
+      - name: Re-run until the jobs get a runner
+        run: |
+          run="repos/$GH_REPO/actions/runs/$RUN_ID"
+          while true; do
+            info="$(gh api "$run")"
+            conclusion="$(jq -r .conclusion <<<"$info")"
+            attempt="$(jq -r .run_attempt <<<"$info")"
+            echo "Attempt $attempt: $conclusion"
+            [ "$conclusion" = failure ] || exit 0
+
+            jobs="$(gh api "$run/jobs?per_page=100")"
+            failed="$(jq -r '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name' <<<"$jobs")"
+            no_runner="$(jq -r '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0 and (.runner_name // "") == "") | .name' <<<"$jobs")"
+            if [ -n "$failed" ] || [ -z "$no_runner" ]; then
+              echo "Not a missing runner, leaving it alone. Failed jobs: ${failed:-none}"
+              exit 0
+            fi
+
+            # Builds of one branch cancel each other, so re-running an old one would stop the newer one.
+            newest="$(gh api -X GET "repos/$GH_REPO/actions/workflows/$(jq -r .workflow_id <<<"$info")/runs" \
+              -f branch="$(jq -r .head_branch <<<"$info")" -F per_page=1 --jq '.workflow_runs[0].id')"
+            if [ "$newest" != "$RUN_ID" ]; then
+              echo "A newer build ($newest) replaced this one."
+              exit 0
+            fi
+
+            if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+              echo "::error::Still no runner after $attempt attempts: $no_runner"
+              exit 1
+            fi
+
+            echo "No runner for: $no_runner. Re-running."
+            gh run rerun "$RUN_ID" --failed
+            sleep 30
+            until [ "$(gh api "$run" --jq .status)" = completed ]; do sleep 60; done
+          done
